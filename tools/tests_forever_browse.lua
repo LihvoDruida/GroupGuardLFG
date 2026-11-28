@@ -336,6 +336,28 @@ addon:ForeverBrowse_Hide('probe reopen')
 apply()
 observe("hidden-to-shown layout retains a valid data range",scroll:IsVisible() and scroll:GetFrameCount()>0 and not addon._ggForeverPresentationError)
 observe("standard bottom buttons and native provider remain intact",native.SendMessageButton:IsShown() and native.GroupInviteButton:IsShown() and nativeProviderWrites==1 and native.ScrollBox:GetDataProvider()~=scroll:GetDataProvider())
+-- Reproduce the map/quest journal sitting over the independent results layer.
+native.GetRect=function() return 100,100,460,540 end
+WorldMapFrame=CreateFrame("Frame",nil,UIParent)
+WorldMapFrame:SetScale(1.25)
+WorldMapFrame.GetRect=function() return 400,120,200,400 end
+GetUIPanel=function(area) if area=="left" then return native end end
+addon:LFGFilters_UpdateForeverOverlap(native)
+observe("an overlapping foreground window restores the native list",not view:IsShown() and native.ScrollBox:IsShown())
+addon:LFGFilters_ScheduleForeverPresentation(native);flush()
+observe("a scheduled refresh cannot render through the journal",not view:IsShown() and native.ScrollBox:IsShown())
+WorldMapFrame.GetRect=function() return 448,120,200,400 end
+addon:LFGFilters_UpdateForeverOverlap(native);flush()
+observe("moving the map to the edge restores filtered rows at a different scale",view:IsShown() and not native.ScrollBox:IsShown() and shown(101))
+local questLog=CreateFrame("Frame",nil,UIParent)
+questLog.GetRect=function() return 250,200,250,350 end
+GetUIPanel=function(area) if area=="center" then return questLog end end
+addon:LFGFilters_UpdateForeverOverlap(native)
+observe("managed panels are detected even without a named map or quest frame",not view:IsShown() and native.ScrollBox:IsShown())
+questLog:Hide()
+addon:LFGFilters_UpdateForeverOverlap(native);flush()
+observe("closing the competing panel restores the current filtered results",view:IsShown() and not native.ScrollBox:IsShown())
+WorldMapFrame,GetUIPanel,native.GetRect=nil,nil,nil
 observe("addon code never measures the native ScrollBox",NATIVE_SCROLLBOX_MEASURED==nil)
 native.scale=1.25;addon:ForeverBrowse_SyncGeometry()
 observe("viewport scale follows the native panel",view.scale==1.25)
