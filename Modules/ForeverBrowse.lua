@@ -193,16 +193,23 @@ function addon:ForeverBrowse_GetNativeNodes()
   local enumerate = self:SafeObjectMethod(provider, "EnumerateEntireRange")
   if not enumerate then return {}, provider end
   local nodes, results = {}, {}
-  local ok = pcall(function()
+  local ok, complete = pcall(function()
     for _, node in enumerate(provider) do
-      local id = NodeResultID(node)
-      if id and not nodes[id] then
-        nodes[id] = node
-        results[#results + 1] = id
+      local data = self:SafeObjectField(node, "data")
+      local id = self:SafeNumber(self:SafeTableField(data, "resultID"))
+      if id then
+        if not nodes[id] then
+          nodes[id] = node
+          results[#results + 1] = id
+        end
+      elseif not self:SafeNumber(self:SafeTableField(data, "dividerType")) then
+        -- A missing ID outside a category header makes this snapshot partial.
+        return false
       end
     end
+    return true
   end)
-  if not ok then return {}, provider end
+  if not ok or not complete then return {}, provider end
   return nodes, provider, results
 end
 

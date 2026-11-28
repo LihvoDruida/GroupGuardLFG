@@ -550,4 +550,13 @@ native:OnEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
 flush()
 observe("the current provider is picked up even when the addon receives the response event first",
   requests==6 and row(150) and row(150).Level.text=="Lv 59")
+ids={150,101};emit("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+local nodes=addon:ForeverBrowse_GetNativeNodes()
+nodes[101].data.resultID=secret
+addon:LFGFilters_ScheduleForeverPresentation(native);flush()
+observe("one unreadable native result defers to Blizzard instead of showing a partial filtered list",
+  not view:IsShown() and native.ScrollBox:IsShown() and addon._ggForeverResultSource==nil)
+emit("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+observe("the next readable native snapshot restores the filtered list",
+  view:IsShown() and not native.ScrollBox:IsShown() and row(150) and row(101))
 return observations
