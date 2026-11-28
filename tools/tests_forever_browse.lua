@@ -113,11 +113,11 @@ LFGVANILLA_SETTING_MODERN_STYLE=PROBE_MODERN
 function issecretvalue(v) return v==secret end
 function canaccessvalue(v) return v~=secret end
 function import() return {VoiceModeLabels={}} end
-Enum={LFGListDisplayType={Comment=1,RoleCount=2,PlayerCount=3,RoleEnumerate=4,ClassEnumerate=5,HideAll=6}}
+Enum={ReportType={GroupFinderPosting=7},LFGListDisplayType={Comment=1,RoleCount=2,PlayerCount=3,RoleEnumerate=4,ClassEnumerate=5,HideAll=6}}
 CLASS_SORT_ORDER={"DRUID","MAGE"}
 GRAY_FONT_COLOR={}; BRIGHTBLUE_FONT_COLOR={}; LIGHTGREEN_FONT_COLOR={}
 LFG_LIST_CATEGORY_GROUPS="Groups"; LFG_LIST_CATEGORY_SOLO_PLAYERS="Players"
-LFG_LIST_NO_RESULTS_FOUND="No results"; GROUP_INVITE="Invite"; SEND_MESSAGE="Message"
+LFG_LIST_NO_RESULTS_FOUND="No results"; LFG_LIST_SEARCH_FAILED="Search failed"; GROUP_INVITE="Invite"; SEND_MESSAGE="Message"
 RAID_CLASS_COLORS={DRUID={r=1,g=0.5,b=0},MAGE={r=0.4,g=0.8,b=1}}; NORMAL_FONT_COLOR={r=1,g=0.82,b=0}; HIGHLIGHT_FONT_COLOR={r=1,g=1,b=1}; GREEN_FONT_COLOR={r=0,g=1,b=0}; RED_FONT_COLOR={r=1,g=0,b=0}; GRAY_FONT_COLOR={r=0.5,g=0.5,b=0.5}; BRIGHTBLUE_FONT_COLOR={r=0.4,g=0.7,b=1}; LIGHTGREEN_FONT_COLOR={r=0.4,g=1,b=0.4}; ScrollBoxConstants={RetainScrollPosition=true}
 LFGVANILLA_SETTING_BROWSE_SHOW_COLLAPSIBLE_CATEGORIES=true
 function IsInGroup() return false end
@@ -161,6 +161,7 @@ native.SendMessageButton=CreateFrame("Button",nil,native)
 native.GroupInviteButton=CreateFrame("Button",nil,native)
 native.RefreshButton=CreateFrame("Button",nil,native)
 native.SearchingSpinner=CreateFrame("Frame",nil,native)
+native.SearchingSpinner:Hide()
 native.NoResultsFound=native:CreateFontString()
 native.CategoryDropdown={GetValue=function() return 2 end}
 native.ActivityDropdown={selectedValues={799}}
@@ -170,7 +171,7 @@ Mixin(native.ScrollBox,CallbackRegistryMixin)
 CallbackRegistryMixin.OnLoad(native.ScrollBox)
 native.ScrollBox:GenerateCallbackEvents({"OnDataProviderReassigned"})
 function native.ScrollBox:SetDataProvider(provider) nativeProviderWrites=nativeProviderWrites+1; self.provider=provider; self:TriggerEvent("OnDataProviderReassigned") end
-function native.ScrollBox:RemoveDataProvider() self.provider=nil; self:TriggerEvent("OnDataProviderReassigned") end
+function native.ScrollBox:RemoveDataProvider() self.provider=nil end
 function native.ScrollBox:GetDataProvider() return self.provider end
 function native.ScrollBox:HasDataProvider() return self.provider~=nil end
 function native.ScrollBox:EnumerateDataProviderEntireRange() return self.provider:EnumerateEntireRange() end
@@ -185,7 +186,7 @@ local inviteScript=native.GroupInviteButton.scripts.OnClick
 local messageTarget,inviteTarget
 ChatFrameUtil={SendTell=function(name) messageTarget=name end}
 C_PartyInfo={InviteUnit=function(name) inviteTarget=name end}
-native.RefreshButton:SetScript("OnClick",function() LFGBrowse_DoSearch() end)
+native.RefreshButton:SetScript("OnClick",LFGBrowseSearchButton_OnClick)
 LFGBrowseSearchEntryTooltip=CreateFrame("Frame",nil,UIParent)
 local addon={db={lfg_filters_enabled=true,lfg_filter_group_roles={TANK=true},lfg_filter_group_has_roles={},lfg_filter_player_classes={},lfg_filter_player_roles={},lfg_filter_social_priority=false},
  IsForeverClient=function() return true end,HasClientCapability=function() return true end,Tr=function(_,key) return key end,
@@ -197,8 +198,8 @@ local eventFrame=frames[#frames]
 addon.RequestLFGRefresh=function() end -- unrelated startup/settings UI is outside this source probe
 addon:LFGFilters_HookForeverFrame(native)
 local originalTooltip=LFGBrowseSearchEntryTooltip_UpdateAndShow
-local function emit(event,arg)
-  native:OnEvent(event,arg);fire(eventFrame,"OnEvent",event,arg);flush()
+local function emit(event,...)
+  native:OnEvent(event,...);fire(eventFrame,"OnEvent",event,...);flush()
 end
 local function apply()
   addon:LFG_API_ClearCaches("search")
@@ -481,4 +482,72 @@ combat=false
 addon:ForeverBrowse_ApplyDeferredVisibility();flush()
 observe("combat recovery hands back the list with filters still applied",
   view:IsShown() and not native.ScrollBox:IsShown() and addon._ggForeverVisibleResults==82)
+
+-- Exercise native refresh end to end, using Blizzard's actual handler and
+-- varying the mocked server response without changing the result ID.
+local requests, level = 0, 50
+C_LFGList.Search=function(category, _, _, language, _, _, activities)
+  assert(category==2 and language==nil and activities[1]==799)
+  requests=requests+1
+end
+C_LFGList.GetSearchResultPlayerInfo=function()
+  return {isLeader=true,name="Healer",classFilename="DRUID",assignedRole="HEALER",level=level,lfgRoles={healer=true}}
+end
+info[150]={leaderName="Healer",numMembers=1,hasSelf=false,isDelisted=false,age=10,activityIDs={799}}
+reset();addon.db.lfg_filter_player_min_level=45
+ids={150};emit("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+observe("the next native search starts with a filtered player already visible",row(150) and row(150).Level.text=="Lv 50")
+fire(native.RefreshButton,"OnClick","LeftButton");flush()
+observe("Blizzard's refresh button sends exactly one search and the native spinner replaces the old list",
+  requests==1 and native.searching and native.SearchingSpinner:IsShown() and not view:IsShown()
+  and native.RefreshButton.scripts.OnClick==LFGBrowseSearchButton_OnClick and not native.RefreshButton.hooks.OnClick)
+level=40
+emit("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+observe("a repeat response with the same ID rechecks changed player metadata and filter verdict",
+  addon._ggForeverVisibleResults==0 and not shown(150) and not native.SearchingSpinner:IsShown())
+LFGBrowse_DoSearch();flush()
+observe("programmatic native searches also hide the stale filtered list",requests==2 and not view:IsShown())
+level=55
+emit("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+observe("the same ID reappears with current data on the next successful refresh",
+  row(150) and row(150).Level.text=="Lv 55" and addon._ggForeverResultSource=="native provider")
+level=57
+local presented=addon._ggForeverPresentationProvider
+emit("LFG_LIST_SEARCH_RESULT_UPDATED",150)
+observe("single-result updates repaint metadata without a full rebuild",
+  addon._ggForeverPresentationProvider==presented and row(150).Level.text=="Lv 57")
+
+-- If a subsequent query changes the API's filtered results before addon work
+-- runs, the addon should still use the provider Blizzard actually installed.
+LFGBrowse_DoSearch();flush()
+native:OnEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+ids={101}
+fire(eventFrame,"OnEvent","LFG_LIST_SEARCH_RESULTS_RECEIVED");flush()
+observe("presentation follows Blizzard's installed provider even if a subsequent API read would return other IDs",
+  shown(150) and not shown(101) and addon._ggForeverPresentationResults[1]==150)
+LFGBrowse_DoSearch();flush()
+emit("LFG_LIST_SEARCH_FAILED")
+observe("a native search failure keeps Blizzard's failure message visible and releases the addon list",
+  requests==4 and native.NoResultsFound:IsShown() and native.NoResultsFound.text=="Search failed" and not view:IsShown())
+fire(native.RefreshButton,"OnClick","LeftButton");flush()
+ids={};emit("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+observe("a successful retry with zero results keeps Blizzard's empty state",
+  requests==5 and native.NoResultsFound:IsShown() and native.NoResultsFound.text=="No results"
+  and addon._ggForeverResultSource=="native empty" and addon._ggForeverVisibleResults==0)
+ids={150};emit("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+ids={};emit("REPORT_PLAYER_RESULT",true,Enum.ReportType.GroupFinderPosting)
+observe("reporting the only result clears the addon list when Blizzard removes its provider",
+  not native.ScrollBox:GetDataProvider() and addon._ggForeverVisibleResults==0 and not row(150))
+ids={150};emit("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+native.ScrollBox:RemoveDataProvider()
+addon:LFGFilters_ScheduleForeverPresentation(native);flush()
+observe("unavailable native provider releases the overlay instead of replaying cached results",
+  not view:IsShown() and native.ScrollBox:IsShown() and addon._ggForeverResultSource==nil)
+fire(native.RefreshButton,"OnClick","LeftButton");flush()
+level=59
+fire(eventFrame,"OnEvent","LFG_LIST_SEARCH_RESULTS_RECEIVED")
+native:OnEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+flush()
+observe("the current provider is picked up even when the addon receives the response event first",
+  requests==6 and row(150) and row(150).Level.text=="Lv 59")
 return observations

@@ -488,9 +488,6 @@ function addon:LFGFilters_GetForeverPresentationState(resultID, searchFrame, ind
   if type(info.numMembers) ~= "number" or info.numMembers < 1 then
     return { show = false, category = nil, priority = 2, index = index or 0, dataReason = "unreadable" }, info
   end
-  if nativeNodes and not nativeNodes[resultID] then
-    return { show = false, category = nil, priority = 2, index = index or 0, dataReason = "native row pending" }, info
-  end
 
   local show, dataReason = true, nil
   if self:LFGFilters_HasActiveFilters() then show, dataReason = self:LFGFilters_ResultMatches(resultID, searchFrame) end
@@ -545,11 +542,10 @@ function addon:LFGFilters_ApplyForeverPresentation(searchFrame)
         or searchFrame.searching and "search in progress" or "search failed"
     if self.ForeverBrowse_Hide then self:ForeverBrowse_Hide(reason) end
     self._ggForeverPresentationProvider = nil
-    if not needsPresentation then
-      self._ggForeverRefreshPending = false
-      self._ggForeverPresentationError = nil
-      self:LFGFilters_UpdateStatusText()
-    end
+    self._ggForeverResultSource = nil
+    self._ggForeverRefreshPending = false
+    self._ggForeverPresentationError = nil
+    self:LFGFilters_UpdateStatusText()
     return false
   end
   -- No fallback to searchFrame.ScrollBox: invoking its native initializers in
@@ -560,24 +556,17 @@ function addon:LFGFilters_ApplyForeverPresentation(searchFrame)
     return false
   end
 
-  local results, total, readable
-  if self.LFG_API_GetFilteredSearchResults then results, total, readable = self:LFG_API_GetFilteredSearchResults() end
-  local source = "api"
-  if not readable then
-    source = "native fallback"
-    local nativeResults = self:SafeObjectField(searchFrame, "results")
-    if self:SafeCanAccessTable(nativeResults) then
-      results = {}
-      for index = 1, #nativeResults do
-        local id = self:SafeNumber(nativeResults[index], nil)
-        if id then results[#results + 1] = id end
-      end
-      total = #results
-    end
-  end
-  if type(results) ~= "table" then
+  -- The native provider contains the IDs Blizzard actually presented, in
+  -- client order. A separate API read can already reflect another response.
+  local nativeNodes, nativeProvider, results = self:ForeverBrowse_GetNativeNodes()
+  local total = self:SafeNumber(self:SafeObjectField(searchFrame, "totalResults"))
+  if not results and not nativeProvider and total == 0 then results = {} end
+  if not results or (#results == 0 and total and total > 0) then
     if self.ForeverBrowse_Hide then self:ForeverBrowse_Hide("native results unavailable") end
+    self._ggForeverResultSource = nil
     self._ggForeverPresentationProvider = nil
+    self._ggForeverRefreshPending = false
+    self:LFGFilters_UpdateStatusText()
     return false
   end
 
@@ -586,7 +575,6 @@ function addon:LFGFilters_ApplyForeverPresentation(searchFrame)
   local dataProvider = CreateTreeDataProvider()
   local visibleCount = 0
   local unavailableCount = 0
-  local nativeNodes, nativeProvider = self:ForeverBrowse_GetNativeNodes()
 
   -- Forever search results are not guaranteed to arrive grouped by result type.
   -- Keep one bucket per native category and emit each divider at most once.
@@ -680,8 +668,8 @@ function addon:LFGFilters_ApplyForeverPresentation(searchFrame)
   self._ggForeverPresentationResults = results
   self._ggForeverNativeResultsRef = self:SafeObjectField(searchFrame, "results")
   self._ggForeverNativeProviderRef = nativeProvider
-  self._ggForeverResultSource = source
-  self._ggForeverRawTotalResults = total
+  self._ggForeverResultSource = nativeProvider and "native provider" or "native empty"
+  self._ggForeverRawTotalResults = total or #results
   self._ggForeverUnavailableResults = unavailableCount
   if self.ForeverBrowse_Show and not self:ForeverBrowse_Show(visibleCount) then return false end
   self:LFGFilters_UpdateStatusText()
@@ -782,8 +770,8 @@ function addon:LFGFilters_HandleForeverResultUpdated(resultID)
   end
 
   local oldState = self._ggForeverPresentationState and self._ggForeverPresentationState[resultID] or nil
-  local index = oldState and oldState.index or 0
-  local newState = self:LFGFilters_GetForeverPresentationState(resultID, searchFrame, index)
+  if not oldState then return true end
+  local newState = self:LFGFilters_GetForeverPresentationState(resultID, searchFrame, oldState.index)
   if not SamePresentationState(oldState, newState) then
     self:LFGFilters_ScheduleForeverPresentation(searchFrame)
   else
@@ -877,7 +865,7 @@ function addon:LFGFilters_FilterFrameResults(searchFrame)
 end
 
 -- Forever's protected search chain must retain the original Lua functions.
--- Observe frame lifecycle/click scripts and game events; never hook or replace
+-- Observe frame lifecycle and game events; never hook or replace
 -- Browse.UpdateResults, UpdateResultList or its sorting callbacks.
 function addon:LFGFilters_HookForeverFrame(searchFrame)
   if not searchFrame or searchFrame ~= _G.LFGBrowseFrame then return false end
@@ -894,12 +882,17 @@ function addon:LFGFilters_HookForeverFrame(searchFrame)
     end, self)
     self._ggForeverProviderObserved = ok
   end
-  if self._ggForeverBrowseEventDriven then return true end
-  local refresh = searchFrame.RefreshButton
-  if refresh and type(refresh.HookScript) == "function" then
-    refresh:HookScript("OnClick", function() addon:LFGFilters_ScheduleForeverPresentation(searchFrame) end)
+  if not self._ggForeverBrowseEventDriven then
+    -- RemoveDataProvider does not emit OnDataProviderReassigned. The native
+    -- spinner shows when any native search starts, including programmatic ones.
+    local spinner = self:SafeObjectField(searchFrame, "SearchingSpinner")
+    local hook = self:SafeObjectMethod(spinner, "HookScript")
+    if hook then
+      self._ggForeverBrowseEventDriven = pcall(hook, spinner, "OnShow", function()
+        addon:LFGFilters_ScheduleForeverPresentation(searchFrame)
+      end)
+    end
   end
-  self._ggForeverBrowseEventDriven = true
   return true
 end
 
@@ -1944,14 +1937,18 @@ function addon:LFGFilters_DebugDump(limit)
   limit = math.max(1, math.min(tonumber(limit) or 8, 20))
   local searchFrame = self.GetLFGSearchFrame and self:GetLFGSearchFrame() or nil
   local total, results = nil, nil
-  if C_LFGList and type(C_LFGList.GetFilteredSearchResults) == "function" then
+  if searchFrame and searchFrame == _G.LFGBrowseFrame then
+    local _, _, nativeIDs = self:ForeverBrowse_GetNativeNodes()
+    results = nativeIDs
+    total = self:SafeNumber(self:SafeObjectField(searchFrame, "totalResults"))
+  elseif C_LFGList and type(C_LFGList.GetFilteredSearchResults) == "function" then
     local ok, rawTotal, rawResults = pcall(C_LFGList.GetFilteredSearchResults)
     if ok then
       total = self:SafeNumber(rawTotal, nil)
       if self:SafeCanAccessTable(rawResults) then results = rawResults end
     end
   end
-  if type(results) ~= "table" and searchFrame then
+  if type(results) ~= "table" and searchFrame and searchFrame ~= _G.LFGBrowseFrame then
     local nativeResults = self:SafeObjectField(searchFrame, "results")
     if self:SafeCanAccessTable(nativeResults) then
       results = nativeResults
