@@ -401,6 +401,26 @@ check("no free dock hides the panel and keeps the saved open intent", not filter
 blocker:Hide()
 addon:LFGFilters_UpdateForeverOverlap(browse)
 check("free space restores a previously open panel", filterPanel:IsShown() and not filterPanel.ggDockUnavailable)
+addon:LFGFilters_SavePreset("First")
+addon:LFGFilters_SavePreset("Second")
+addon:LFGFilters_TogglePresetMenu()
+local popup=filterPanel.ggPresetPopup
+check("preset menu is contained by the filter panel and leaves its global name intact",
+    popup:IsVisible() and popup.parent==filterPanel and popup.point[1]=="CENTER"
+    and _G.GroupGuardLFGFilterPanel==filterPanel)
+local rows=popup.ggRows
+local frameCount=#v.frames
+addon:LFGFilters_TogglePresetMenu()
+addon:LFGFilters_TogglePresetMenu()
+check("reopening presets reuses its buttons", popup.ggRows==rows and #v.frames==frameCount)
+addon:LFGFilters_DeletePreset(1)
+addon:LFGFilters_TogglePresetMenu()
+addon:LFGFilters_TogglePresetMenu()
+check("shrinking the preset list updates a reused row and hides stale entries",
+    rows[1].Load.text=="Second" and not rows[2]:IsShown())
+addon:LFGFilters_SetPanelShown(false)
+check("hiding filters also hides the preset menu", not popup:IsVisible())
+
 WorldMapFrame=nil
 
 
