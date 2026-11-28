@@ -27,6 +27,9 @@ local FILTER_BUTTON_SIZE = 16
 local FILTER_BUTTON_ICON_SIZE = 16
 local FILTER_BUTTON_VERTICAL_GAP = 5
 local FILTER_PANEL_SIDE_GAP = 8
+local FILTER_PANEL_SCREEN_MARGIN = 12
+local FILTER_PANEL_MIN_SCALE = 0.75
+local FOREVER_SIDE_TABS = { "ListingTab", "BrowsingTab", "WhoListingTab" }
 
 local FILTER_ICON_TEXTURE = "Interface\\AddOns\\GroupGuardLFG\\Media\\filter_funnel.tga"
 
@@ -61,7 +64,7 @@ local function ScreenRect(frame)
   scale = scaleOK and addon:SafeNumber(scale)
   if not scale or scale <= 0 then return nil end
   return { left = left * scale, bottom = bottom * scale,
-    right = (left + width) * scale, top = (bottom + height) * scale }
+    right = (left + width) * scale, top = (bottom + height) * scale }, scale
 end
 
 local function Intersects(a, b)
@@ -1042,11 +1045,12 @@ end
 local function GetForeverSideTabWidth(root)
   if not root then return 0 end
   local width = 0
-  for _, key in ipairs({ "ListingTab", "BrowsingTab", "WhoListingTab" }) do
-    local tab = root[key]
-    if tab and type(tab.GetWidth) == "function" then
-      local ok, value = pcall(tab.GetWidth, tab)
-      value = ok and tonumber(value) or nil
+  for _, key in ipairs(FOREVER_SIDE_TABS) do
+    local tab = addon:SafeObjectField(root, key)
+    local getWidth = addon:SafeObjectMethod(tab, "GetWidth")
+    if getWidth then
+      local ok, value = pcall(getWidth, tab)
+      value = ok and addon:SafeNumber(value)
       if value and value > width then width = value end
     end
   end
@@ -1487,18 +1491,24 @@ local function PanelCombatLocked()
   return addon.ForeverSearch and InCombatLockdown and InCombatLockdown()
 end
 
-function addon:LFGFilters_SetPanelShown(shown)
+function addon:LFGFilters_SetPanelShown(shown, competingRects)
   local panel = self.lfgFilterPanel
   if not panel then return end
   if PanelCombatLocked() then self._ggDeferredPanelShown = shown; return end
   self._ggDeferredPanelShown = nil
-  if shown then panel:Show() else panel:Hide() end
+  if shown then shown = self:LFGFilters_LayoutPanel(competingRects) end
+  if shown ~= SafeShown(panel) then
+    if shown then panel:Show() else panel:Hide() end
+  end
 end
 
 function addon:LFGFilters_ApplyDeferredPanel()
   if PanelCombatLocked() then return end
-  self:LFGFilters_LayoutPanel()
-  if self._ggDeferredPanelShown ~= nil then self:LFGFilters_SetPanelShown(self._ggDeferredPanelShown) end
+  if self._ggDeferredPanelShown ~= nil then
+    self:LFGFilters_SetPanelShown(self._ggDeferredPanelShown)
+  elseif SafeShown(self.lfgFilterPanel) then
+    self:LFGFilters_SetPanelShown(true)
+  end
 end
 
 function addon:LFGFilters_CreatePanel(root)
@@ -1610,34 +1620,71 @@ function addon:LFGFilters_CreatePanel(root)
   return panel
 end
 
-function addon:LFGFilters_LayoutPanel()
-  if PanelCombatLocked() then return end
+local function GetForeverDock(root, panel, competingRects)
+  local screen, scale = ScreenRect(UIParent)
+  local base, rootScale = ScreenRect(root)
+  if not screen or not base then return false end
+  local margin = FILTER_PANEL_SCREEN_MARGIN * scale
+  local leftEdge, rightEdge = screen.left + margin, screen.right - margin
+  local bottomEdge, topEdge = screen.bottom + margin, screen.top - margin
+  local right = base.right
+  for _, key in ipairs(FOREVER_SIDE_TABS) do
+    local tab = addon:SafeObjectField(root, key)
+    if SafeVisible(tab) then
+      local rect = ScreenRect(tab)
+      right = math.max(right, rect and rect.right or base.right + GetForeverSideTabWidth(root) * rootScale)
+    end
+  end
+  right = right + FILTER_PANEL_SIDE_GAP * scale
+  local left = base.left - FILTER_PANEL_SIDE_GAP * scale
+  local width = panel.ggDesignWidth
+  local height = math.min(panel.ggDesignHeight, math.max(320, (topEdge - bottomEdge) / scale))
+  local heightScale = (topEdge - bottomEdge) / (height * scale)
+
+  local function Candidate(available, onRight)
+    local fit = math.min(1, heightScale, available / (width * scale))
+    if fit < FILTER_PANEL_MIN_SCALE then return nil end
+    local effective = fit * scale
+    local x = onRight and right or left - width * effective
+    local top = math.max(bottomEdge + height * effective, math.min(topEdge, base.top - 8 * scale))
+    local bounds = { left = x, right = x + width * effective, top = top, bottom = top - height * effective }
+    if IntersectsAny(bounds, competingRects) then return nil end
+    return { x = (x - screen.left) / effective, y = (top - screen.bottom) / effective,
+      height = height, scale = fit }
+  end
+
+  local rightDock, leftDock = Candidate(rightEdge - right, true), Candidate(left - leftEdge, false)
+  if rightDock and (not leftDock or rightDock.scale >= leftDock.scale) then return rightDock end
+  return leftDock or false
+end
+
+function addon:LFGFilters_LayoutPanel(competingRects)
+  if PanelCombatLocked() then return false end
   local panel = self.lfgFilterPanel
   local root = self.GetLFGRootFrame and self:GetLFGRootFrame() or nil
-  if not panel or not root then return end
+  if not panel or not root then return true end
 
   if self.IsForeverClient and self:IsForeverClient() then
-    local width, height = panel.ggDesignWidth or 352, panel.ggDesignHeight or 640
-    local screenHeight = UIParent and type(UIParent.GetHeight) == "function" and self:SafeNumber(UIParent:GetHeight(), nil)
-    if screenHeight and screenHeight > 0 then height = math.min(height, math.max(320, screenHeight - 32)) end
-    -- Shorten the scroll viewport before scaling so small displays keep the
-    -- normal game font size. Only exceptionally small/narrow screens scale.
-    panel:SetSize(width, height)
-    if self.FitWindowToScreen then self:FitWindowToScreen(panel, width, height) end
+    if self._ggForeverBrowseOccluded then return false end
+    local dock = GetForeverDock(root, panel, competingRects or CompetingWindowRects(root, _G.LFGBrowseFrame))
+    panel.ggDockUnavailable = dock == false
+    if dock == false then return false end
+    local previous = panel.ggDock
+    if not previous or previous.x ~= dock.x or previous.y ~= dock.y
+        or previous.scale ~= dock.scale or previous.height ~= dock.height then
+      if panel.ggPresetPopup then panel.ggPresetPopup:Hide() end
+      panel:SetScale(dock.scale)
+      panel:SetSize(panel.ggDesignWidth, dock.height)
+      panel:ClearAllPoints()
+      panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", dock.x, dock.y)
+      panel.ggDock = dock
+    end
+    return true
   end
 
   panel:ClearAllPoints()
-
-  -- Forever's modern VanillaStyle frame owns a vertical stack of 43px side
-  -- tabs (Listing / Browse / Who) just outside LFGParentFrame's right edge.
-  -- Anchor after that rail instead of directly on TOPRIGHT so the GroupGuard
-  -- panel never covers Blizzard's navigation tabs.
-  local sideTabWidth = GetForeverSideTabWidth(root)
-  if sideTabWidth > 0 then
-    panel:SetPoint("TOPLEFT", root, "TOPRIGHT", sideTabWidth + FILTER_PANEL_SIDE_GAP, -8)
-  else
-    panel:SetPoint("TOPLEFT", root, "TOPRIGHT", 12, -8)
-  end
+  panel:SetPoint("TOPLEFT", root, "TOPRIGHT", 12, -8)
+  return true
 end
 
 function addon:LFGFilters_CreateButton(searchFrame)
@@ -1670,6 +1717,9 @@ function addon:LFGFilters_CreateButton(searchFrame)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(addon:Tr("LFG_FILTERS"))
         GameTooltip:AddLine(addon:LFGFilters_HasActiveFilters() and addon:Tr("LFG_FILTERS_ACTIVE") or addon:Tr("LFG_FILTERS_INACTIVE"), 1, 1, 1, true)
+        if addon.lfgFilterPanel and addon.lfgFilterPanel.ggDockUnavailable then
+          GameTooltip:AddLine(addon:Tr("LFG_FILTERS_NO_SPACE"), 1, 0.82, 0, true)
+        end
         GameTooltip:Show()
       end
     end)
@@ -1695,14 +1745,9 @@ function addon:LFGFilters_CreateButton(searchFrame)
       local root = addon.GetLFGRootFrame and addon:GetLFGRootFrame() or nil
       local panel = addon:LFGFilters_CreatePanel(root)
       if not panel then return end
-      addon:LFGFilters_LayoutPanel()
-      if panel:IsShown() then
-        addon:LFGFilters_SetPanelShown(false)
-        if addon.db then addon.db.lfg_filter_panel_open = false end
-      else
-        addon:LFGFilters_SetPanelShown(true)
-        if addon.db then addon.db.lfg_filter_panel_open = true end
-      end
+      local shown = not (addon.db and addon.db.lfg_filter_panel_open)
+      if addon.db then addon.db.lfg_filter_panel_open = shown end
+      addon:LFGFilters_SetPanelShown(shown)
     end)
     self.lfgFilterButton = button
   end
@@ -1753,17 +1798,21 @@ end
 function addon:LFGFilters_UpdateForeverOverlap(browse)
   if not SafeVisible(browse) then return end
   local root = (self.GetLFGRootFrame and self:GetLFGRootFrame()) or browse
-  local occluded = IntersectsAny(ScreenRect(root) or ScreenRect(browse), CompetingWindowRects(root, browse))
-  if occluded == (self._ggForeverBrowseOccluded == true) then return end
-  self._ggForeverBrowseOccluded = occluded
-  if occluded then
-    if self.ForeverBrowse_Hide then self:ForeverBrowse_Hide("overlapping game window") end
-    if self.lfgFilterButton then self.lfgFilterButton:Hide() end
-    self:LFGFilters_SetPanelShown(false)
-  else
-    self:LFGFilters_CreateButton(browse)
-    if self.db and self.db.lfg_filter_panel_open then self:LFGFilters_SetPanelShown(true) end
-    self:LFGFilters_ScheduleForeverPresentation(browse)
+  local competingRects = CompetingWindowRects(root, browse)
+  local occluded = IntersectsAny(ScreenRect(root) or ScreenRect(browse), competingRects)
+  if occluded ~= (self._ggForeverBrowseOccluded == true) then
+    self._ggForeverBrowseOccluded = occluded
+    if occluded then
+      if self.ForeverBrowse_Hide then self:ForeverBrowse_Hide("overlapping game window") end
+      if self.lfgFilterButton then self.lfgFilterButton:Hide() end
+      self:LFGFilters_SetPanelShown(false)
+    else
+      self:LFGFilters_CreateButton(browse)
+      self:LFGFilters_ScheduleForeverPresentation(browse)
+    end
+  end
+  if not occluded and self.db and self.db.lfg_filter_panel_open then
+    self:LFGFilters_SetPanelShown(true, competingRects)
   end
 end
 
@@ -1800,7 +1849,6 @@ function addon:LFGFilters_HookFrames()
     end
     local root = self.GetLFGRootFrame and self:GetLFGRootFrame() or nil
     self:LFGFilters_CreatePanel(root)
-    self:LFGFilters_LayoutPanel()
 
     -- Forever's launcher is parented to UIParent, so it does not inherit the
     -- Group Finder root visibility. Mirror the root lifecycle explicitly to
@@ -1827,7 +1875,6 @@ function addon:LFGFilters_HookFrames()
       self._ggFilterVisibilityHooks[searchFrame] = true
       searchFrame:HookScript("OnShow", function()
         addon:LFGFilters_CreateButton(searchFrame)
-        addon:LFGFilters_LayoutPanel()
         if searchFrame == _G.LFGBrowseFrame then
           StartForeverOverlapWatch(searchFrame)
           addon:LFGFilters_ScheduleForeverPresentation(searchFrame)

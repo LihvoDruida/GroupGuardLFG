@@ -44,6 +44,9 @@ local function setup(retail, withUI)
         function w:IsMouseOver() return false end
         function w:GetWidth() return self.width end
         function w:GetHeight() return self.height end
+        function w:GetRect() if self.rect then return unpack(self.rect) end end
+        function w:SetScale(scale) self.scale=scale end
+        function w:GetEffectiveScale() return (self.scale or 1)*(self.parent and self.parent:GetEffectiveScale() or 1) end
         function w:GetFrameStrata() return "HIGH" end
         function w:GetFrameLevel() return 5 end
         function w:SetEnabled(v)
@@ -304,8 +307,7 @@ addon.db.lfg_filter_player_roles={HEALER=true,DAMAGER=true}
 addon.db.lfg_filter_player_classes={DRUID=true,MAGE=true}
 addon.db.lfg_filter_player_min_level=0
 addon.db.lfg_filter_player_max_level=0
-addon.SafeNumber=function(_,x,fallback) return tonumber(x) or fallback end
-addon.SafeObjectField=function(_,object,key) return object and object[key] end
+assert(loadfile("../Core/SafeAPI.lua"))("GroupGuardLFG",addon)
 addon.Tr=function(_,key) return key end
 addon.HasClientCapability=function() return true end
 v.infos[101].activityIDs={111}
@@ -355,6 +357,51 @@ check("panel close in combat does not invoke protected Hide", filterPanel:IsShow
 v.combat(false); combatVisible=false; v.event("PLAYER_REGEN_ENABLED")
 check("deferred panel close runs after combat", not filterPanel:IsShown() and addon._ggDeferredPanelShown==nil)
 filterPanel.Show,filterPanel.Hide=nativeShow,nativeHide
+
+
+local root=CreateFrame("Frame",nil,UIParent)
+addon.GetLFGRootFrame=function() return root end
+local browse=LFGBrowseFrame
+root.WhoListingTab=CreateFrame("Frame",nil,root)
+UIParent.rect={0,0,1400,800}
+UIParent:SetScale(.8)
+root.rect={400,18,440,510}
+root.WhoListingTab.rect={835,320,48,120}
+addon:LFGFilters_SetPanelShown(true)
+local function panelBounds()
+    local scale=filterPanel.scale or 1
+    local left,top=filterPanel.point[4]*scale,filterPanel.point[5]*scale
+    return left,top-filterPanel.height*scale,left+filterPanel.width*scale,top
+end
+local left,bottom,right,top=panelBounds()
+check("right dock clears the full native tab rail", filterPanel:IsShown() and left==891 and filterPanel.scale==1)
+check("low Browse position lifts the dock inside the screen", bottom>=12 and top<=788)
+UIParent.rect={0,0,1060,800}
+addon:LFGFilters_SetPanelShown(true)
+left,bottom,right=panelBounds()
+check("right edge fallback uses the left dock at full scale", left>=12 and right<=392 and filterPanel.scale==1)
+UIParent.rect={0,0,1110,600}
+root.rect={335,18,440,510}
+root.WhoListingTab.rect={770,320,48,120}
+addon:LFGFilters_SetPanelShown(true)
+left,bottom,right,top=panelBounds()
+check("moderately narrow screens reduce scale and keep the whole panel inside", left>=11.99 and right<=327.01
+    and bottom>=11.99 and top<=588.01 and filterPanel.scale>=.75 and filterPanel.scale<1)
+local blocker=CreateFrame("Frame",nil,UIParent)
+blocker.rect={0,0,320,600}
+WorldMapFrame=blocker
+addon.db.lfg_filter_panel_open=true
+addon:LFGFilters_UpdateForeverOverlap(browse)
+left,bottom,right=panelBounds()
+check("the open panel moves to the free side as another window appears", filterPanel:IsShown() and left>=826 and right<=1098.01)
+UIParent.rect={0,0,1000,600}
+addon:LFGFilters_UpdateForeverOverlap(browse)
+check("no free dock hides the panel and keeps the saved open intent", not filterPanel:IsShown()
+    and filterPanel.ggDockUnavailable and addon.db.lfg_filter_panel_open)
+blocker:Hide()
+addon:LFGFilters_UpdateForeverOverlap(browse)
+check("free space restores a previously open panel", filterPanel:IsShown() and not filterPanel.ggDockUnavailable)
+WorldMapFrame=nil
 
 
 
