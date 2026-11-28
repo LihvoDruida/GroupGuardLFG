@@ -359,6 +359,10 @@ addon:LFGFilters_UpdateForeverOverlap(native);flush()
 observe("closing the competing panel restores the current filtered results",view:IsShown() and not native.ScrollBox:IsShown())
 WorldMapFrame,GetUIPanel,native.GetRect=nil,nil,nil
 observe("addon code never measures the native ScrollBox",NATIVE_SCROLLBOX_MEASURED==nil)
+native.ScrollBox.GetHeight=function() NATIVE_SCROLLBOX_MEASURED=true; error("debug measured native ScrollBox") end
+addon:LFGFilters_DebugDump(1)
+observe("the debug command does not measure the native ScrollBox",NATIVE_SCROLLBOX_MEASURED==nil)
+native.ScrollBox.GetHeight=nil
 native.scale=1.25;addon:ForeverBrowse_SyncGeometry()
 observe("viewport scale follows the native panel",view.scale==1.25)
 native.scale=1;addon:ForeverBrowse_SyncGeometry()

@@ -720,6 +720,7 @@ end
 function addon:LFGFilters_GetForeverVisibleCount()
   local browse = _G.LFGBrowseFrame
   if not browse or not SafeVisible(browse) then return nil, "browse hidden" end
+  if self._ggForeverBrowseOccluded then return nil, "overlapping game window" end
   if browse.searching or self._ggForeverRefreshPending then return nil, "presentation pending" end
   if browse.searchFailed then return nil, "search failed" end
   if not self:LFGFilters_NeedsPresentation() then
@@ -740,13 +741,11 @@ end
 
 function addon:LFGFilters_ScheduleForeverPresentation(searchFrame, retry)
   searchFrame = searchFrame or _G.LFGBrowseFrame
-  if not searchFrame then return end
+  if not searchFrame or self._ggForeverBrowseOccluded then return end
   if not retry then self._ggForeverDataRetryCount = 0 end
   if self.ForeverBrowse_CloseMenu then self:ForeverBrowse_CloseMenu() end
   self._ggForeverRefreshPending = true
-  if not SafeVisible(searchFrame) or self._ggForeverBrowseOccluded then
-    return
-  end
+  if not SafeVisible(searchFrame) then return end
 
   self._ggForeverPresentationToken = (self._ggForeverPresentationToken or 0) + 1
   local token = self._ggForeverPresentationToken
@@ -984,12 +983,12 @@ local function CreateCheck(parent, x, y, labelText, checked, onClick, classFile,
   return check
 end
 
-local function CreateStandardPanel(root)
+local function CreateStandardPanel(root, name)
   local panel
-  local ok, created = pcall(CreateFrame, "Frame", "GroupGuardLFGFilterPanel", root or UIParent, "BasicFrameTemplateWithInset")
+  local ok, created = pcall(CreateFrame, "Frame", name, root or UIParent, "BasicFrameTemplateWithInset")
   if ok then panel = created end
   if not panel then
-    panel = CreateFrame("Frame", "GroupGuardLFGFilterPanel", root or UIParent, "BackdropTemplate")
+    panel = CreateFrame("Frame", name, root or UIParent, "BackdropTemplate")
     if panel.SetBackdrop then
       panel:SetBackdrop({
         bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
@@ -1208,78 +1207,79 @@ function addon:LFGFilters_DeletePreset(index)
   return true
 end
 
-function addon:LFGFilters_TogglePresetMenu(anchor)
+function addon:LFGFilters_TogglePresetMenu()
   local panel = self.lfgFilterPanel
-  if not panel then return end
+  if not SafeVisible(panel) then return end
   local popup = panel.ggPresetPopup
-  if popup and SafeShown(popup) then popup:Hide(); return end
+  if SafeShown(popup) then popup:Hide(); return end
 
   if not popup then
-    popup = CreateStandardPanel(UIParent or panel)
+    popup = CreateStandardPanel(panel)
     popup:SetSize(236, 260)
-    if type(popup.SetFrameStrata) == "function" then popup:SetFrameStrata("TOOLTIP") end
-    if type(popup.SetClampedToScreen) == "function" then popup:SetClampedToScreen(true) end
+    popup:SetPoint("CENTER", panel, "CENTER")
+    popup:SetFrameStrata("TOOLTIP")
+    popup:EnableMouse(true)
     popup:Hide()
+    if not popup.CloseButton then
+      local close = CreateFrame("Button", nil, popup, "UIPanelCloseButton")
+      close:SetPoint("TOPRIGHT", popup, "TOPRIGHT", -4, -4)
+      close:SetScript("OnClick", function() popup:Hide() end)
+    end
 
     local scroll = CreateFrame("ScrollFrame", nil, popup, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", popup, "TOPLEFT", 10, -10)
+    scroll:SetPoint("TOPLEFT", popup, "TOPLEFT", 10, -32)
     scroll:SetPoint("BOTTOMRIGHT", popup, "BOTTOMRIGHT", -28, 10)
     local child = CreateFrame("Frame", nil, scroll)
     child:SetSize(190, 1)
-    if type(scroll.SetScrollChild) == "function" then scroll:SetScrollChild(child) end
-    popup.ggScroll = scroll
+    scroll:SetScrollChild(child)
     popup.ggChild = child
+    popup.ggRows = {}
+    popup.ggEmpty = child:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    popup.ggEmpty:SetPoint("TOPLEFT", child, "TOPLEFT", 4, -2)
+    popup.ggEmpty:SetText(self:Tr("LFG_FILTERS_PRESET_EMPTY"))
     panel.ggPresetPopup = popup
   end
 
-  local child = popup.ggChild
-  if type(child.ggRows) == "table" then
-    for _, row in ipairs(child.ggRows) do if row and row.Hide then row:Hide() end end
-  end
-  child.ggRows = {}
-
   local presets = self.db and self.db.lfg_filter_presets or {}
-  local y = -2
-  if #presets == 0 then
-    local empty = child:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    empty:SetPoint("TOPLEFT", child, "TOPLEFT", 4, y)
-    empty:SetText(self:Tr("LFG_FILTERS_PRESET_EMPTY"))
-    child.ggRows[#child.ggRows + 1] = empty
-    y = y - 24
-  else
-    for i = 1, #presets do
-      local entry = presets[i]
-      if type(entry) == "table" and type(entry.name) == "string" then
-        local index = i
-        local load = CreateFrame("Button", nil, child, "UIPanelButtonTemplate")
-        load:SetSize(158, 21)
-        load:SetPoint("TOPLEFT", child, "TOPLEFT", 0, y)
-        load:SetText(entry.name)
-        load:SetScript("OnClick", function()
-          popup:Hide()
-          addon:LFGFilters_ApplyState(entry.filters)
-        end)
-        child.ggRows[#child.ggRows + 1] = load
+  local count = 0
+  for index, entry in ipairs(presets) do
+    if type(entry) == "table" and type(entry.name) == "string" then
+      count = count + 1
+      local row = popup.ggRows[count]
+      if not row then
+        row = CreateFrame("Frame", nil, popup.ggChild)
+        row:SetSize(190, 21)
+        row:SetPoint("TOPLEFT", popup.ggChild, "TOPLEFT", 0, -2 - (count - 1) * 24)
+        popup.ggRows[count] = row
 
-        local del = CreateFrame("Button", nil, child, "UIPanelButtonTemplate")
-        del:SetSize(24, 21)
-        del:SetPoint("LEFT", load, "RIGHT", 4, 0)
-        del:SetText("×")
-        del:SetScript("OnClick", function()
-          addon:LFGFilters_DeletePreset(index)
+        row.Load = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+        row.Load:SetSize(158, 21)
+        row.Load:SetPoint("LEFT", row, "LEFT")
+        row.Load:SetScript("OnClick", function()
+          local current = addon.db.lfg_filter_presets[row.presetIndex]
+          popup:Hide()
+          if current then addon:LFGFilters_ApplyState(current.filters) end
+        end)
+
+        local delete = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+        delete:SetSize(24, 21)
+        delete:SetPoint("LEFT", row.Load, "RIGHT", 4, 0)
+        delete:SetText("×")
+        delete:SetScript("OnClick", function()
+          addon:LFGFilters_DeletePreset(row.presetIndex)
           addon:LFGFilters_RebuildPanelContents()
           popup:Hide()
-          addon:LFGFilters_TogglePresetMenu(anchor)
+          addon:LFGFilters_TogglePresetMenu()
         end)
-        child.ggRows[#child.ggRows + 1] = del
-        y = y - 24
       end
+      row.presetIndex = index
+      row.Load:SetText(entry.name)
+      row:Show()
     end
   end
-  if type(child.SetHeight) == "function" then child:SetHeight(math.max(230, -y + 8)) end
-
-  popup:ClearAllPoints()
-  popup:SetPoint("TOPRIGHT", anchor or panel, "BOTTOMRIGHT", 0, -4)
+  for index = count + 1, #popup.ggRows do popup.ggRows[index]:Hide() end
+  if count == 0 then popup.ggEmpty:Show() else popup.ggEmpty:Hide() end
+  popup.ggChild:SetHeight(math.max(218, count * 24 + 8))
   popup:Show()
 end
 
@@ -1352,7 +1352,7 @@ function addon:LFGFilters_RebuildPanelContents()
   presetButton:SetSize(112, 22)
   presetButton:SetPoint("TOPLEFT", content, "TOPLEFT", 8, -20)
   presetButton:SetText(self:Tr("LFG_FILTERS_PRESETS") .. " (" .. tostring(#presets) .. ")")
-  presetButton:SetScript("OnClick", function(self) addon:LFGFilters_TogglePresetMenu(self) end)
+  presetButton:SetScript("OnClick", function() addon:LFGFilters_TogglePresetMenu() end)
 
   local presetName = KeepChild(CreateFrame("EditBox", nil, content, "InputBoxTemplate"))
   presetName:SetSize(105, 20)
@@ -1520,7 +1520,7 @@ function addon:LFGFilters_CreatePanel(root)
   -- Keep the side panel out of LFGBrowseFrame/LFGParentFrame's mouse hierarchy.
   -- Forever's ScrollBox consumes wheel input; a child panel anchored outside the
   -- parent can otherwise bubble wheel events back into the browse list.
-  local panel = CreateStandardPanel(UIParent or root)
+  local panel = CreateStandardPanel(UIParent or root, "GroupGuardLFGFilterPanel")
   local languageSearch = self.ForeverSearch
   local languageHeight = languageSearch and languageSearch.AttachPanel and 72 or 0
   local panelWidth = (languageHeight > 0 or (self.IsForeverClient and self:IsForeverClient())) and 352 or 336
@@ -1803,6 +1803,7 @@ function addon:LFGFilters_UpdateForeverOverlap(browse)
   if occluded ~= (self._ggForeverBrowseOccluded == true) then
     self._ggForeverBrowseOccluded = occluded
     if occluded then
+      self._ggForeverRefreshPending = false
       if self.ForeverBrowse_Hide then self:ForeverBrowse_Hide("overlapping game window") end
       if self.lfgFilterButton then self.lfgFilterButton:Hide() end
       self:LFGFilters_SetPanelShown(false)
@@ -1968,7 +1969,11 @@ function addon:LFGFilters_DebugDump(limit)
   local view = self._ggForeverBrowseView
   print((self.printPrefix or "GroupGuard LFG:"), "viewLayout=", layout(view))
   print((self.printPrefix or "GroupGuard LFG:"), "scrollLayout=", layout(view and view.ScrollBox))
-  print((self.printPrefix or "GroupGuard LFG:"), "nativeLayout=", layout(searchFrame and searchFrame.ScrollBox))
+  -- Geometry reads on the native ScrollBox can run its layout in addon context.
+  print((self.printPrefix or "GroupGuard LFG:"), "nativeListShown=", tostring(SafeShown(self:SafeObjectField(searchFrame, "ScrollBox"))),
+    "browseOccluded=", tostring(self._ggForeverBrowseOccluded == true),
+    "panelDockUnavailable=", tostring(self.lfgFilterPanel and self.lfgFilterPanel.ggDockUnavailable == true or false),
+    "panelLayout=", layout(self.lfgFilterPanel))
   local groups, players = self:LFGFilters_GetActiveBlocks()
   local function selected(set)
     local keys = {}
