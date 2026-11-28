@@ -1069,9 +1069,11 @@ local function PositionForeverFilterButton(button, searchFrame)
     -- Keep the addon-owned control independent of the protected browse hierarchy,
     -- but guarantee that it renders above the header chrome on Forever.
     if type(button.SetFrameStrata) == "function" then button:SetFrameStrata("HIGH") end
-    if type(optionsButton.GetFrameLevel) == "function" and type(button.SetFrameLevel) == "function" then
-      local ok, level = pcall(optionsButton.GetFrameLevel, optionsButton)
-      if ok and tonumber(level) then button:SetFrameLevel(math.max(100, tonumber(level) + 50)) end
+    local getLevel = addon:SafeObjectMethod(optionsButton, "GetFrameLevel")
+    if getLevel and type(button.SetFrameLevel) == "function" then
+      local ok, level = pcall(getLevel, optionsButton)
+      level = ok and addon:SafeNumber(level)
+      button:SetFrameLevel(level and math.max(100, level + 50) or 100)
     end
     if type(button.EnableMouse) == "function" then button:EnableMouse(true) end
     if type(button.SetAlpha) == "function" then button:SetAlpha(1) end
@@ -1504,6 +1506,16 @@ end
 
 function addon:LFGFilters_ApplyDeferredPanel()
   if PanelCombatLocked() then return end
+  local watch = self._ggForeverOverlapWatch
+  if watch then
+    self._ggDeferredPanelShown = nil
+    if watch.browse then
+      self:LFGFilters_UpdateForeverOverlap(watch.browse)
+    else
+      self:LFGFilters_SetPanelShown(false)
+    end
+    return
+  end
   if self._ggDeferredPanelShown ~= nil then
     self:LFGFilters_SetPanelShown(self._ggDeferredPanelShown)
   elseif SafeShown(self.lfgFilterPanel) then
@@ -1743,11 +1755,14 @@ function addon:LFGFilters_CreateButton(searchFrame)
     button:SetScript("OnClick", function()
       PlaySound(SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or 856)
       local root = addon.GetLFGRootFrame and addon:GetLFGRootFrame() or nil
-      local panel = addon:LFGFilters_CreatePanel(root)
-      if not panel then return end
       local shown = not (addon.db and addon.db.lfg_filter_panel_open)
       if addon.db then addon.db.lfg_filter_panel_open = shown end
-      addon:LFGFilters_SetPanelShown(shown)
+      local watch = addon._ggForeverOverlapWatch
+      if watch and watch.browse then
+        addon:LFGFilters_UpdateForeverOverlap(watch.browse)
+      elseif addon:LFGFilters_CreatePanel(root) then
+        addon:LFGFilters_SetPanelShown(shown)
+      end
     end)
     self.lfgFilterButton = button
   end
@@ -1795,9 +1810,23 @@ function addon:LFGFilters_CreateButton(searchFrame)
   return button
 end
 
+local function StopForeverOverlapWatch()
+  local watch = addon._ggForeverOverlapWatch
+  if not watch or not watch.browse then return end
+  watch.browse = nil
+  watch:Hide()
+  addon._ggForeverBrowseOccluded = nil
+  if addon.lfgFilterButton then addon.lfgFilterButton:Hide() end
+  addon:LFGFilters_SetPanelShown(false)
+  if addon.ForeverBrowse_Hide then addon:ForeverBrowse_Hide("browse hidden") end
+end
+
 function addon:LFGFilters_UpdateForeverOverlap(browse)
-  if not SafeVisible(browse) then return end
   local root = (self.GetLFGRootFrame and self:GetLFGRootFrame()) or browse
+  if not SafeVisible(browse) or not SafeVisible(root) then
+    StopForeverOverlapWatch()
+    return
+  end
   local competingRects = CompetingWindowRects(root, browse)
   local occluded = IntersectsAny(ScreenRect(root) or ScreenRect(browse), competingRects)
   if occluded ~= (self._ggForeverBrowseOccluded == true) then
@@ -1806,15 +1835,14 @@ function addon:LFGFilters_UpdateForeverOverlap(browse)
       self._ggForeverRefreshPending = false
       if self.ForeverBrowse_Hide then self:ForeverBrowse_Hide("overlapping game window") end
       if self.lfgFilterButton then self.lfgFilterButton:Hide() end
-      self:LFGFilters_SetPanelShown(false)
     else
       self:LFGFilters_CreateButton(browse)
       self:LFGFilters_ScheduleForeverPresentation(browse)
     end
   end
-  if not occluded and self.db and self.db.lfg_filter_panel_open then
-    self:LFGFilters_SetPanelShown(true, competingRects)
-  end
+  local wantsPanel = not occluded and self.db and self.db.lfg_filter_panel_open == true
+  if wantsPanel then self:LFGFilters_CreatePanel(root) end
+  self:LFGFilters_SetPanelShown(wantsPanel == true, competingRects)
 end
 
 -- Check on a throttled update only while Browse is open. A visible map or
@@ -1832,9 +1860,11 @@ local function StartForeverOverlapWatch(browse)
       addon:LFGFilters_UpdateForeverOverlap(self.browse)
     end)
   end
+  local starting = watcher.browse ~= browse
   watcher.browse = browse
   watcher:Show()
   addon:LFGFilters_UpdateForeverOverlap(browse)
+  if starting and watcher.browse then addon:LFGFilters_ScheduleForeverPresentation(browse) end
 end
 
 function addon:LFGFilters_HookFrames()
@@ -1857,12 +1887,20 @@ function addon:LFGFilters_HookFrames()
     if root and not self._ggFilterRootVisibilityHooked and type(root.HookScript) == "function" then
       self._ggFilterRootVisibilityHooked = true
       root:HookScript("OnHide", function()
-        if addon.lfgFilterButton then addon.lfgFilterButton:Hide() end
-        if addon.lfgFilterPanel then addon:LFGFilters_SetPanelShown(false) end
+        if addon._ggForeverOverlapWatch then
+          StopForeverOverlapWatch()
+        else
+          if addon.lfgFilterButton then addon.lfgFilterButton:Hide() end
+          addon:LFGFilters_SetPanelShown(false)
+        end
       end)
       root:HookScript("OnShow", function()
         local activeSearch = addon.GetLFGSearchFrame and addon:GetLFGSearchFrame() or nil
-        if activeSearch then addon:LFGFilters_CreateButton(activeSearch) end
+        if not activeSearch then return end
+        addon:LFGFilters_CreateButton(activeSearch)
+        if activeSearch == _G.LFGBrowseFrame and SafeVisible(activeSearch) then
+          StartForeverOverlapWatch(activeSearch)
+        end
       end)
     end
     if searchFrame == _G.LFGBrowseFrame then
@@ -1878,22 +1916,16 @@ function addon:LFGFilters_HookFrames()
         addon:LFGFilters_CreateButton(searchFrame)
         if searchFrame == _G.LFGBrowseFrame then
           StartForeverOverlapWatch(searchFrame)
-          addon:LFGFilters_ScheduleForeverPresentation(searchFrame)
-        end
-        if not addon._ggForeverBrowseOccluded and addon.db and addon.db.lfg_filter_panel_open then
+        elseif addon.db and addon.db.lfg_filter_panel_open then
           addon:LFGFilters_SetPanelShown(true)
         end
       end)
       searchFrame:HookScript("OnHide", function()
-        if addon.lfgFilterPanel then addon:LFGFilters_SetPanelShown(false) end
-        -- The Forever launcher is parented to UIParent to avoid tainting the
-        -- protected LFG frame tree, so it will not inherit LFGBrowseFrame
-        -- visibility automatically. Hide it explicitly when Browse closes.
-        if addon.lfgFilterButton then addon.lfgFilterButton:Hide() end
         if searchFrame == _G.LFGBrowseFrame then
-          if addon._ggForeverOverlapWatch then addon._ggForeverOverlapWatch:Hide() end
-          addon._ggForeverBrowseOccluded = nil
-          if addon.ForeverBrowse_Hide then addon:ForeverBrowse_Hide("browse hidden") end
+          StopForeverOverlapWatch()
+        else
+          addon:LFGFilters_SetPanelShown(false)
+          if addon.lfgFilterButton then addon.lfgFilterButton:Hide() end
         end
       end)
     end

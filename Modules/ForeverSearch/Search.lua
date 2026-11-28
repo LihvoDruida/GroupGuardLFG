@@ -358,8 +358,8 @@ pcall(frame.RegisterEvent, frame, "MACRO_ACTION_BLOCKED")
 pcall(frame.RegisterEvent, frame, "MACRO_ACTION_FORBIDDEN")
 frame:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_REGEN_ENABLED" then
-        if addon.LFGFilters_ApplyDeferredPanel then addon:LFGFilters_ApplyDeferredPanel() end
         if NS.PanelControls then NS.EndClick(NS.PanelControls.Search) end
+        if addon.LFGFilters_ApplyDeferredPanel then addon:LFGFilters_ApplyDeferredPanel() end
     elseif event == "ADDON_LOADED" then
         if ... == addonName then
             NS.InitializeLog()
