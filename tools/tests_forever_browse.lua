@@ -75,6 +75,8 @@ function methods:GetFrameLevel() return self.level or 10 end
 function methods:SetText(v) self.text=v end
 function methods:SetTextColor(...) self.textColor={...} end
 function methods:SetEnabled(v) self.enabled=v end
+function methods:SetChecked(v) self.checked=v end
+function methods:GetChecked() return self.checked end
 function methods:UnregisterAllEvents() self.events={} end
 function methods:SetDesaturated(v) self.desaturated=v end
 function methods:SetTexture(v) self.texture=v end
@@ -409,4 +411,52 @@ observe("nonempty data with zero acquired frames restores the native list",not o
 scroll.FullUpdate=update
 apply()
 observe("restored layout can show results again",view:IsVisible() and scroll:GetFrameCount()>0)
+-- Exercise the real Browse/root callbacks and the combat-end reconciliation.
+local root=CreateFrame("Frame",nil,UIParent)
+native.parent=root
+UIParent.GetRect=function() return 0,0,1280,720 end
+root.GetRect=function() return 100,80,460,540 end
+native.OptionsButton=CreateFrame("Button",nil,native)
+native.OptionsButton.GetFrameLevel=function() return secret end
+addon.GetLFGRootFrame=function() return root end
+addon.ForeverSearch={}
+addon.db.lfg_filter_panel_open=true
+combat=true
+addon:LFGFilters_HookFrames();flush()
+local watch=addon._ggForeverOverlapWatch
+observe("loading with Browse open in combat starts the watcher and defers panel creation",
+  watch:IsShown() and not addon.lfgFilterPanel and addon.lfgFilterButton:GetFrameLevel()==100)
+combat=false
+addon:LFGFilters_ApplyDeferredPanel()
+local filterPanel=addon.lfgFilterPanel
+observe("combat end creates and opens filters from the saved preference",filterPanel and filterPanel:IsShown())
+filterPanel.protected=true
+
+combat=true
+native:Hide()
+observe("leaving Browse stops the watcher and hides the launcher during combat",
+  not watch:IsShown() and not watch.browse and not addon.lfgFilterButton:IsShown() and not view:IsShown())
+combat=false
+addon:LFGFilters_ApplyDeferredPanel()
+observe("combat end hides filters if Browse was closed and preserves the open preference",
+  not filterPanel:IsShown() and addon.db.lfg_filter_panel_open)
+
+combat=true
+native:Show();flush()
+WorldMapFrame=CreateFrame("Frame",nil,UIParent)
+WorldMapFrame.GetRect=function() return 320,100,400,450 end
+combat=false
+addon:LFGFilters_ApplyDeferredPanel()
+observe("a newly overlapping map overrides a deferred open on combat end",
+  not filterPanel:IsShown() and not view:IsShown() and native.ScrollBox:IsShown())
+WorldMapFrame:Hide()
+fire(watch,"OnUpdate",0.1);flush()
+observe("clearing the map restores the saved filter panel and the current list",filterPanel:IsShown() and view:IsShown())
+
+root:Hide()
+observe("closing the root alone stops the watcher and hides all overlays",
+  not watch:IsShown() and not filterPanel:IsShown() and not addon.lfgFilterButton:IsShown() and not view:IsShown())
+root:Show();flush()
+observe("reopening the root alone restores Browse and its saved filters",
+  watch:IsShown() and filterPanel:IsShown() and addon.lfgFilterButton:IsShown() and view:IsShown())
 return observations
