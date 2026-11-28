@@ -56,7 +56,13 @@ local function SetNativeShown(frame, shown)
   end
   local fn = addon:SafeObjectMethod(frame, shown and "Show" or "Hide")
   if not fn then return false end
-  return pcall(fn, frame)
+  local ok = pcall(fn, frame)
+  return ok and ReadFrameBoolean(frame, "IsShown") == shown
+end
+
+local function YieldToNativeList()
+  addon._ggForeverVisibilityRetry = InCombatLockdown and InCombatLockdown() or nil
+  addon:ForeverBrowse_Hide("native visibility unavailable")
 end
 
 -- Event-driven list ownership, independently reimplemented after reviewing
@@ -77,7 +83,7 @@ function addon:ForeverBrowse_InitNativeVisibility(browse)
         pcall(hook, frame, "OnShow", function()
           if addon._ggForeverNativeSuppressed then
             record.restoreShown = true
-            if not SetNativeShown(frame, false) then addon._ggForeverNativeVisibilityDeferred = true end
+            if not SetNativeShown(frame, false) then YieldToNativeList() end
           end
         end)
       end
@@ -110,10 +116,17 @@ function addon:ForeverBrowse_SetNativeSuppressed(suppressed)
   end
   self._ggForeverNativeVisibilityDeferred = deferred
   if suppressed and _G.LFGBrowseSearchEntryTooltip then SetNativeShown(_G.LFGBrowseSearchEntryTooltip, false) end
+  return not deferred
 end
 
 function addon:ForeverBrowse_ApplyDeferredVisibility()
   if self._ggForeverNativeVisibilityDeferred then self:ForeverBrowse_SetNativeSuppressed(self._ggForeverNativeSuppressed == true) end
+  if self._ggForeverVisibilityRetry then
+    self._ggForeverVisibilityRetry = nil
+    if not (self.IsDisabledNow and self:IsDisabledNow()) then
+      self:LFGFilters_ScheduleForeverPresentation(_G.LFGBrowseFrame)
+    end
+  end
 end
 
 local function InviteAPI()
@@ -614,8 +627,11 @@ function addon:ForeverBrowse_Show(visibleCount)
     self:LFGFilters_ReportPresentationError("GroupGuard browse: nonempty results but ScrollBox acquired no frames")
     return false
   end
+  if not self:ForeverBrowse_SetNativeSuppressed(true) then
+    YieldToNativeList()
+    return false
+  end
   self:ForeverBrowse_UpdateSelection()
-  self:ForeverBrowse_SetNativeSuppressed(true)
   self._ggForeverPresentationHiddenReason = nil
   return true
 end

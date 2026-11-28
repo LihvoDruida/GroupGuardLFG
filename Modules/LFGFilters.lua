@@ -533,7 +533,7 @@ end
 -- through the public SelectionBehavior API only.
 function addon:LFGFilters_ApplyForeverPresentation(searchFrame)
   if not searchFrame or searchFrame ~= _G.LFGBrowseFrame then return false end
-  if self._ggForeverBrowseOccluded then
+  if self._ggForeverBrowseOccluded or self._ggForeverVisibilityRetry then
     self._ggForeverRefreshPending = false
     return false
   end

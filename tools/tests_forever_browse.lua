@@ -459,4 +459,26 @@ observe("closing the root alone stops the watcher and hides all overlays",
 root:Show();flush()
 observe("reopening the root alone restores Browse and its saved filters",
   watch:IsShown() and filterPanel:IsShown() and addon.lfgFilterButton:IsShown() and view:IsShown())
+
+-- Protected native widgets can become visible before combat ends. Keep
+-- exactly one owner of the results viewport through both transition paths.
+native.ScrollBox.protected=true
+addon:ForeverBrowse_Hide("restore before combat")
+combat=true
+addon:LFGFilters_ScheduleForeverPresentation(native);flush()
+observe("a protected native list stays the only visible list during a combat refresh",
+  native.ScrollBox:IsShown() and not view:IsShown() and addon._ggForeverVisibilityRetry)
+combat=false
+addon:ForeverBrowse_ApplyDeferredVisibility();flush()
+observe("combat end retries the handoff to filtered results",
+  view:IsShown() and not native.ScrollBox:IsShown() and not addon._ggForeverVisibilityRetry)
+combat=true
+native.ScrollBox.shown=true -- secure client action, outside the addon's Hide/Show restrictions
+fire(native.ScrollBox,"OnShow")
+observe("a protected native list reopening in combat hides the custom list immediately",
+  native.ScrollBox:IsShown() and not view:IsShown() and addon._ggForeverVisibilityRetry)
+combat=false
+addon:ForeverBrowse_ApplyDeferredVisibility();flush()
+observe("combat recovery hands back the list with filters still applied",
+  view:IsShown() and not native.ScrollBox:IsShown() and addon._ggForeverVisibleResults==82)
 return observations
