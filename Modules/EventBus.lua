@@ -64,6 +64,7 @@ SafeRegisterEvent("LFG_LIST_ENTRY_EXPIRED_TIMEOUT")
 SafeRegisterEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
 SafeRegisterEvent("LFG_LIST_SEARCH_FAILED")
 SafeRegisterEvent("LFG_LIST_SEARCH_RESULT_UPDATED")
+SafeRegisterEvent("REPORT_PLAYER_RESULT")
 -- 12.1 (Curse of Ula'tek): censorship state of the player's own listing.
 -- Missing on older clients, which is why registration is wrapped in pcall.
 SafeRegisterEvent("LFG_LIST_CENSORED_ACTIVE_ENTRY_UPDATE")
@@ -422,7 +423,12 @@ local function OnEvent(self, event, arg1, ...)
     end
 
   elseif event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" or event == "LFG_LIST_SEARCH_FAILED" then
-    if addon.LFG_ClearSearchCaches then addon:LFG_ClearSearchCaches() else addon._lfgResultFlagCache = {}; addon._lfgResultFlagReasons = {} end
+    if addon.LFG_ClearSearchCaches then
+      addon:LFG_ClearSearchCaches()
+    else
+      addon._lfgResultFlagCache, addon._lfgResultFlagReasons = {}, {}
+      if addon.LFG_API_ClearCaches then addon:LFG_API_ClearCaches("search") end
+    end
     -- Queue our own view independently; no native Lua refresh hook is used.
     -- The next-frame callback runs after
     -- Blizzard handles this event, without invoking its renderer ourselves.
@@ -430,6 +436,14 @@ local function OnEvent(self, event, arg1, ...)
       addon:LFGFilters_ScheduleForeverPresentation(_G.LFGBrowseFrame)
     end
     addon:RequestLFGRefresh(nil, false, false)
+
+  elseif event == "REPORT_PLAYER_RESULT" then
+    local posting = Enum and Enum.ReportType and Enum.ReportType.GroupFinderPosting
+    if posting ~= nil and addon:SafeBool(arg1, false) and addon:SafeNumber((...)) == posting
+        and addon.IsForeverClient and addon:IsForeverClient() then
+      if addon.LFG_ClearSearchCaches then addon:LFG_ClearSearchCaches() end
+      if addon.LFGFilters_ScheduleForeverPresentation then addon:LFGFilters_ScheduleForeverPresentation(_G.LFGBrowseFrame) end
+    end
 
   elseif event == "LFG_LIST_SEARCH_RESULT_UPDATED" then
     -- Invalidate only the affected result. Repaint its addon row, or rebuild

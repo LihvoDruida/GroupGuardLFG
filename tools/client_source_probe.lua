@@ -180,7 +180,7 @@ local function emit(event,arg)
 end
 emit("LFG_LIST_SEARCH_RESULTS_RECEIVED")
 observe("original Browse event + original sort + original provider execute",nativeProviderWrites==1 and native.totalResults==4 and #native.results==4)
-observe("addon reads client-filtered API snapshot without rebuilding native provider",addon._ggForeverResultSource=="api" and nativeProviderWrites==1 and addon._ggForeverVisibleResults==1)
+observe("addon follows the native provider without rebuilding it",addon._ggForeverResultSource=="native provider" and nativeProviderWrites==1 and addon._ggForeverVisibleResults==1)
 local view=addon._ggForeverBrowseView
 observe("only the list and its scrollbar are suppressed",not native.ScrollBox:IsShown() and not native.ScrollBar:IsShown() and native.SendMessageButton:IsShown() and native.GroupInviteButton:IsShown())
 observe("no replacement footer controls are created",view.MessageButton==nil and view.InviteButton==nil)
@@ -204,7 +204,7 @@ native.ScrollBox:Show()
 observe("native OnShow cannot resurrect the unfiltered list",not native.ScrollBox:IsShown())
 native.results={101,103} -- emulate a separate addon's in-place/native filtering
 addon:LFGFilters_ApplyForeverPresentation(native)
-observe("another addon's native result changes do not erase our API candidates",addon._ggForeverVisibleResults==1 and #addon._ggForeverPresentationResults==4 and #native.results==2)
+observe("changes to the raw results table cannot replace the installed native provider",addon._ggForeverVisibleResults==1 and #addon._ggForeverPresentationResults==4 and #native.results==2)
 local nativeTooltipOK=pcall(LFGBrowseSearchEntryTooltip_UpdateAndShow,LFGBrowseSearchEntryTooltip,999)
 observe("original client reproduces the expired-listing tooltip failure",not nativeTooltipOK)
 local nativeRow=CreateFrame("Button",nil,native.ScrollBox); nativeRow.resultID=999
