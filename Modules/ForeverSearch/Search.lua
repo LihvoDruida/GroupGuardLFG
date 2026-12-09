@@ -121,15 +121,26 @@ end
 -- PostClick to confirm the click actually dispatched the request.
 local DISPATCH_MARKER = "GroupGuardLFG_SearchDispatch"
 
--- Observe native Browse searches through Blizzard's Lua entry point instead of
--- hooking C_LFGList.Search itself. Hooking the protected C function puts an
--- addon-installed wrapper on Blizzard's own call path: when Blizzard searches
--- without a hardware event (LFG_LIST_ACTIVE_ENTRY_UPDATE after creating a
--- listing -> LFGParentFrame_SearchActiveEntry -> LFGBrowse_DoSearch), the call
--- was blocked as ADDON_ACTION_BLOCKED "UNKNOWN()" and blamed on GroupGuardLFG.
+-- Observe native Browse searches without placing ANY addon value on
+-- Blizzard's search call path.
+--
+-- History: 4.9.3 hooked C_LFGList.Search (blocked as "UNKNOWN()"); 4.9.x then
+-- hooked the global LFGBrowse_DoSearch with hooksecurefunc. hooksecurefunc
+-- replaces the global with a wrapper that GroupGuardLFG installed from its own
+-- (insecure) ADDON_LOADED handler. Blizzard reads that global on a path that
+-- has no hardware event:
+--   LFG_LIST_ACTIVE_ENTRY_UPDATE (new listing) -> LFGParentFrame_SearchActiveEntry
+--   -> LFGBrowseMixin:SetSelectedSearchActivities -> LFGBrowse_DoSearch
+--   -> C_LFGList.Search
+-- and the protected Search() was reported as ADDON_ACTION_BLOCKED by
+-- GroupGuardLFG. No Blizzard global, mixin or C_LFGList field may be hooked
+-- here. Instead watch the native SearchingSpinner: LFGBrowse_DoSearch sets
+-- LFGBrowseFrame.searching and calls UpdateResults, which shows the spinner.
+-- HookScript only adds a widget script handler; it does not write any Lua
+-- value that Blizzard code reads.
 local function OnNativeSearch()
-    -- LFGBrowse_DoSearch is a no-op when a search is already running or no
-    -- category is selected; only a call that set the native flag searched.
+    -- The spinner also shows when Browse is reopened mid-search; only a
+    -- running native search that we are not already tracking counts.
     if not NativeSearching() or externalPending then return end
     lastSearch = GetTime()
     viewGeneration = viewGeneration + 1
@@ -153,8 +164,10 @@ end
 
 local function EnsureHook()
     if hooked then return true end
-    if type(_G.LFGBrowse_DoSearch) ~= "function" then return false end
-    local ok = pcall(hooksecurefunc, "LFGBrowse_DoSearch", OnNativeSearch)
+    local browse = _G.LFGBrowseFrame
+    local spinner = browse and browse.SearchingSpinner
+    if type(spinner) ~= "table" or type(spinner.HookScript) ~= "function" then return false end
+    local ok = pcall(spinner.HookScript, spinner, "OnShow", OnNativeSearch)
     hooked = ok
     return ok
 end
