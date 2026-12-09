@@ -89,7 +89,9 @@ local function setup(retail, withUI)
     UIParent = widget()
     local rawResults={101,102}
     LFGBrowseFrame = { IsShown=function() return true end, CategoryDropdown={GetValue=function() return 2 end},
-        ActivityDropdown={selectedValues={111,222}}, results=rawResults, totalResults=2, searching=false, RefreshButton=widget() }
+        ActivityDropdown={selectedValues={111,222}}, results=rawResults, totalResults=2, searching=false, RefreshButton=widget(),
+        SearchingSpinner=widget() }
+    LFGBrowseFrame.SearchingSpinner.shown=false
     LFGParentFrame = withUI and widget() or nil
     if LFGParentFrame then LFGParentFrame.WhoListingTab=widget() end
     LFGUtil_GetFilteredActivities = function(category) assert(category==2); return {333,444} end
@@ -103,18 +105,19 @@ local function setup(retail, withUI)
         Search=function(...) calls[#calls+1]={secure=secureAction,n=select("#",...),...} end,
     }
     C_Macro={RunMacroText=function() error("addon must not call macro API directly") end}
-    hooksecurefunc=function(tbl,key,callback)
-        if type(tbl)=="string" then tbl,key,callback=_G,tbl,key end
-        local native=tbl[key]
-        tbl[key]=function(...) native(...); callback(...) end
-    end
-    -- Blizzard's Lua entry point for native Browse searches (Blizzard_LFGVanilla_Browse.lua).
+    -- Any hook on a Blizzard function from the search module is a regression:
+    -- it puts an addon-installed value on Blizzard's protected Search() path.
+    hooksecurefunc=function() error("ForeverSearch must not hook Blizzard functions") end
+    -- Blizzard's Lua entry point for native Browse searches (Blizzard_LFGVanilla_Browse.lua):
+    -- sets searching and calls UpdateResults, which shows SearchingSpinner.
     LFGBrowse_DoSearch=function()
         if not LFGBrowseFrame.searching then
             C_LFGList.Search(2,0,0,nil,false,nil,{111})
             LFGBrowseFrame.searching=true
+            if not LFGBrowseFrame.SearchingSpinner:IsShown() then LFGBrowseFrame.SearchingSpinner:Show() end
         end
     end
+    nativeDoSearch=LFGBrowse_DoSearch
     MenuResponse={Refresh=1}
     local menuRoot
     local function menuItem(text, callback, data)
@@ -224,10 +227,11 @@ check("timeout does not retry", #t.calls==3)
 local v=setup(false); ns=v.ns
 v.event("ADDON_LOADED","GroupGuardLFG")
 LFGBrowse_DoSearch()
+check("native DoSearch global is never replaced by an addon hook", LFGBrowse_DoSearch==nativeDoSearch)
 check("external native search is observed", ns.IsPending() and ns.Request()==false and #v.calls==1)
 LFGBrowse_DoSearch()
 check("no-op native DoSearch while searching is not a second request", ns.IsPending() and #v.calls==1)
-v.event("LFG_LIST_SEARCH_RESULTS_RECEIVED"); LFGBrowseFrame.searching=false; v.advance(5)
+v.event("LFG_LIST_SEARCH_RESULTS_RECEIVED"); LFGBrowseFrame.searching=false; LFGBrowseFrame.SearchingSpinner:Hide(); v.advance(5)
 check("can manually search after native response and cooldown", ns.Request())
 LFGBrowse_DoSearch()
 check("native search supersedes addon request without false success", ns.IsPending() and ns.statusKey=="NATIVE_SEARCHING")
@@ -446,7 +450,7 @@ v.advance(60)
 check("unsent macro never waits for a response or retries", not ns.IsPending() and ns.statusKey=="SEARCH_NOT_SENT" and #v.macroErrors==1)
 
 v=setup(false); ns=v.ns
-hooksecurefunc=function() error("hook unavailable") end
+LFGBrowseFrame.SearchingSpinner.HookScript=function() error("hook unavailable") end
 check("observer installation failure prevents untracked request", ns.Request()==false and #v.calls==0)
 
 

@@ -1,3 +1,13 @@
+### 4.9.20 — ADDON_ACTION_BLOCKED у `Search()` після створення оголошення
+
+Виправлено помилку `ADDON_ACTION_BLOCKED: GroupGuardLFG tried to call the protected function 'Search()'`, яка з'являлася після публікації власного оголошення в Forever (`LFG_LIST_ACTIVE_ENTRY_UPDATE` → `LFGParentFrame_SearchActiveEntry` → `SetSelectedSearchActivities` → `LFGBrowse_DoSearch` → `C_LFGList.Search`). Цей автоматичний пошук Blizzard виконує без натискання клавіші, тому він дозволений лише в повністю безпечному (secure) виконанні.
+
+Причина: модуль мовного пошуку встановлював `hooksecurefunc("LFGBrowse_DoSearch", …)` зі свого обробника `ADDON_LOADED`. Глобальна `LFGBrowse_DoSearch` замінювалася обгорткою, встановленою аддоном, і саме її Blizzard читає на цьому шляху (у трасуванні вона видна як `[C]: in function 'LFGBrowse_DoSearch'`). Так само раніше поводився хук `C_LFGList.Search` (4.9.3, `UNKNOWN()`).
+
+Тепер аддон не перехоплює жодної функції Blizzard на шляху пошуку. Нативний пошук відстежується через `HookScript("OnShow")` стандартного `LFGBrowseFrame.SearchingSpinner`, який показує `LFGBrowse_DoSearch` → `UpdateResults`. Обробник скрипту віджета не змінює Lua-значень, які читає Blizzard. Поведінка мовного пошуку, кулдаун, журнал і статуси не змінилися.
+
+Тести: `tools/tests_forever_languages.lua` тепер перевіряє, що глобальна `LFGBrowse_DoSearch` лишається оригінальною, а будь-який виклик `hooksecurefunc` із модуля пошуку є помилкою; 127/127. `bash tools/check_all.sh` пройдено повністю. У запущеному клієнті WoW зміну не перевірено. Після оновлення потрібен `/reload`, щоб скинути taint, що лишився від попередньої версії.
+
 ### 4.9.19 — Актуальні контракти перевірок CI
 
 Виправлено падіння пакувального workflow на застарілому стенді 4.9.12. Перевірка фільтрів тепер завантажує справжній SafeAPI та очікує незалежні категорії, невідомі advertised roles і незмінені групи інших активностей. Старий ScrollFrame-only стенд замінено інтеграцією з оригінальними Lua/XML клієнта та реальним ScrollBox.lua. Перевірки не повертають стару поведінку фільтрів і не забороняють штатні шаблони.
