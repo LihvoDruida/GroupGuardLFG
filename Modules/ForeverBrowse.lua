@@ -31,6 +31,9 @@ function addon:ForeverBrowse_SyncGeometry()
   if frame.ScrollBox.ScrollTarget then OwnLayer(frame.ScrollBox.ScrollTarget, VIEW_LEVEL + 2) end
   OwnLayer(frame.ScrollBar, VIEW_LEVEL + 3)
   frame.ScrollBox:ForEachFrame(function(row) OwnLayer(row, VIEW_LEVEL + 3) end)
+  if frame.Footer then
+    for _, button in pairs(frame.Footer) do OwnLayer(button, VIEW_LEVEL + 4) end
+  end
 end
 
 local function ConsumeMouse(frame)
@@ -170,15 +173,6 @@ local function InviteResult(id)
   if type(invite) == "function" then invite(info.leaderName) end
 end
 
-local function NativeSelection()
-  return addon:SafeObjectField(_G.LFGBrowseFrame, "selectionBehavior")
-end
-
-local function NodeResultID(node)
-  local data = addon:SafeObjectField(node, "data")
-  return addon:SafeNumber(addon:SafeTableField(data, "resultID"), nil)
-end
-
 function addon:ForeverBrowse_GetNativeProvider()
   local browse = _G.LFGBrowseFrame
   local scroll = browse and self:SafeObjectField(browse, "ScrollBox")
@@ -213,65 +207,85 @@ function addon:ForeverBrowse_GetNativeNodes()
   return nodes, provider, results
 end
 
-local function SelectedNativeNode()
-  local selection = NativeSelection()
-  local get = addon:SafeObjectMethod(selection, "GetFirstSelectedElementData")
-  if not get then return nil end
-  local ok, node = pcall(get, selection)
-  if ok and addon:SafeCanAccessTable(node) then return node end
+-- Selection is owned by the GroupGuard view only. Never call the native
+-- LFGBrowseFrame.selectionBehavior (Select/DeselectElementData) from addon
+-- code: securecallfunction does not clean an insecure caller, so Blizzard's
+-- OnSelectionChanged -> LFGBrowseSearchEntry_SetSelection -> InputUtil.IsMouseOver
+-- then resolves native row geometry under GroupGuardLFG taint. That dispatches
+-- the native ScrollTarget's OnSizeChanged synchronously, so the native
+-- ScrollBox lays out, acquires and releases rows while tainted. Its frame pool
+-- and view state keep that taint, and every later secure UpdateResults runs
+-- the row initializers tainted and hits secret numMembers
+-- (Blizzard_LFGVanilla_Browse.lua:373). It also wrote a tainted inviteFunc
+-- into the native GroupInviteButton. The footer actions below are addon-owned
+-- buttons laid over the native ones while the GroupGuard view is shown.
+local function SelectionInfo(id)
+  local view = addon._ggForeverBrowseView
+  local state = id and addon._ggForeverPresentationState and addon._ggForeverPresentationState[id]
+  if not view or not state or not state.show then return nil end
+  local info = addon:LFG_API_GetSearchResultInfo(id)
+  if not info or not info.leaderName or info.leaderName == "" or info.hasSelf ~= false or info.isDelisted ~= false then return nil end
+  return info
 end
 
 function addon:ForeverBrowse_SelectResult(resultID, toggle)
-  local selection = NativeSelection()
-  local nodes = self:ForeverBrowse_GetNativeNodes()
-  local node = resultID and nodes[resultID]
-  local current = SelectedNativeNode()
-  local method, target = "SelectElementData", node
-  if not node or (toggle and NodeResultID(current) == resultID) then method, target = "DeselectElementData", current end
-  local fn = self:SafeObjectMethod(selection, method)
-  local ok, err = true, nil
-  if target and fn then ok, err = pcall(fn, selection, target)
-  elseif target then ok, err = false, "native selection API unavailable" end
-  self._ggForeverNativeSelectionError = not ok and self:SafeText(err, "native selection unavailable") or nil
+  local view = self._ggForeverBrowseView
+  if not view then return false end
+  resultID = self:SafeNumber(resultID, nil)
+  if not resultID or (toggle and view.selectedResultID == resultID) or not SelectionInfo(resultID) then
+    view.selectedResultID = nil
+  else
+    view.selectedResultID = resultID
+  end
   self:ForeverBrowse_UpdateSelection()
-  return ok and node ~= nil
+  return view.selectedResultID ~= nil
+end
+
+local function UpdateFooter(view, info)
+  local footer = view and view.Footer
+  if not footer then return end
+  if footer.SendMessage then footer.SendMessage:SetEnabled(info ~= nil) end
+  if footer.Invite then footer.Invite:SetEnabled(CanInvite(info) == true) end
 end
 
 function addon:ForeverBrowse_UpdateSelection()
   local view = self._ggForeverBrowseView
   if not view then return end
-  local selected = SelectedNativeNode()
-  local id = NodeResultID(selected)
-  local state = id and self._ggForeverPresentationState and self._ggForeverPresentationState[id]
-  local info = id and self:LFG_API_GetSearchResultInfo(id)
-  if id and (not state or not state.show or not info or not info.leaderName or info.leaderName == "" or info.hasSelf ~= false or info.isDelisted ~= false) then
-    local selection = NativeSelection()
-    local deselect = self:SafeObjectMethod(selection, "DeselectElementData")
-    if deselect then pcall(deselect, selection, selected) end
-    id = nil
-  end
-  -- Blizzard's invite button closes over the selected result info. A solo
-  -- becoming a group, or changing leader, needs a fresh native callback even
-  -- when the result ID and filter verdict remain the same.
-  local previous = self._ggForeverSelectedAction
-  if id and previous and previous.node == selected
-      and (previous.name ~= info.leaderName or previous.members ~= info.numMembers) then
-    local selection = NativeSelection()
-    local deselect = self:SafeObjectMethod(selection, "DeselectElementData")
-    local select = self:SafeObjectMethod(selection, "SelectElementData")
-    local ok, err = pcall(function()
-      assert(deselect and select, "native selection API unavailable")
-      deselect(selection, selected)
-      select(selection, selected)
-    end)
-    self._ggForeverNativeSelectionError = not ok and self:SafeText(err, "native selection unavailable") or nil
-    if not ok then id = nil end
-  end
-  self._ggForeverSelectedAction = id and { node = selected, name = info.leaderName, members = info.numMembers } or nil
+  local id = view.selectedResultID
+  local info = id and SelectionInfo(id)
+  if not info then id = nil end
   view.selectedResultID = id
+  UpdateFooter(view, info)
   view.ScrollBox:ForEachFrame(function(row)
     self:ForeverBrowse_SetRowSelection(row, row.resultID ~= nil and row.resultID == view.selectedResultID)
   end)
+end
+
+-- Addon-owned copies of the standard footer buttons. They are anchored over
+-- the native buttons (plain UIPanelButtonTemplate buttons without size
+-- scripts), shown only with the GroupGuard view, and act on its selection.
+-- The native buttons, their handlers and the native selection stay untouched.
+local function CreateFooterButton(view, native, text, onClick)
+  if not native then return nil end
+  local button = CreateFrame("Button", nil, view, "UIPanelButtonTemplate")
+  button:SetText(text or "")
+  button:SetAllPoints(native)
+  OwnLayer(button, VIEW_LEVEL + 4)
+  button:SetScript("OnClick", function()
+    local id = view.selectedResultID
+    if id then onClick(id) end
+    addon:ForeverBrowse_UpdateSelection()
+  end)
+  button:SetEnabled(false)
+  return button
+end
+
+function addon:ForeverBrowse_CreateFooter(view, browse)
+  if view.Footer or not browse then return end
+  view.Footer = {
+    SendMessage = CreateFooterButton(view, self:SafeObjectField(browse, "SendMessageButton"), SEND_MESSAGE, WhisperResult),
+    Invite = CreateFooterButton(view, self:SafeObjectField(browse, "GroupInviteButton"), GROUP_INVITE, InviteResult),
+  }
 end
 
 function addon:ForeverBrowse_CloseMenu()
@@ -609,6 +623,7 @@ function addon:ForeverBrowse_GetScrollBox(browse)
   frame.Empty:SetPoint("TOP", browse.BackgroundArt or frame, "TOP", 0, -40)
   frame.Empty:SetWidth(240)
   frame.Empty:SetWordWrap(true)
+  self:ForeverBrowse_CreateFooter(frame, browse)
   self._ggForeverBrowseView = frame
   self:ForeverBrowse_SyncGeometry()
   return scroll
