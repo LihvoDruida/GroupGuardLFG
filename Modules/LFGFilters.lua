@@ -1966,7 +1966,7 @@ function addon:LFGFilters_DebugDump(limit)
     "listSuppressed=", tostring(self._ggForeverNativeSuppressed == true),
     "visibilityDeferred=", tostring(self._ggForeverNativeVisibilityDeferred == true))
   print((self.printPrefix or "GroupGuard LFG:"), "dataRetries=", tostring(self._ggForeverDataRetryCount or 0), "rowTemplates=", "native", "rowMenu=", "native", "filterScope=", "independent")
-  print((self.printPrefix or "GroupGuard LFG:"), "selection=", "native", "footer=", "native", "selectionError=", self._ggForeverNativeSelectionError or "none")
+  print((self.printPrefix or "GroupGuard LFG:"), "selection=", "addon", "footer=", "addon")
   local client = self.Client
   if client then print((self.printPrefix or "GroupGuard LFG:"), "client=", client.version or "unknown", "build=", tostring(client.build), "interface=", tostring(client.interfaceVersion)) end
   print((self.printPrefix or "GroupGuard LFG:"), "enabled=", tostring(self.db and self.db.lfg_filters_enabled),
