@@ -76,5 +76,61 @@ addon.db.social_ignore_friends = false
 detected = addon:CheckGroup()
 check("без ігнорування друзів правило спрацьовує", detected == true)
 
+print_orig("\n--- Кнопка /loot у менеджері рейду ---")
+local mock = dofile("mock.lua")
+local created = {}
+CreateFrame = function(_, name)
+  local f = mock.stubFrame(name)
+  f._scripts = {}
+  f._enabled = true
+  function f:SetScript(key, fn) self._scripts[key] = fn end
+  function f:GetParent() return self._parent end
+  function f:SetParent(p) self._parent = p end
+  function f:Enable() self._enabled = true end
+  function f:Disable() self._enabled = false end
+  function f:SetAlpha() end
+  function f:SetFrameStrata() end
+  function f:SetFrameLevel() end
+  function f:SetClampedToScreen() end
+  function f:SetToplevel() end
+  if name then created[name] = f end
+  return f
+end
+CompactRaidFrameManagerDisplayFrame = mock.stubFrame()
+local toggles = 0
+ToggleLootHistoryFrame = function() toggles = toggles + 1 end
+
+addon:RefreshRaidManagerPugButton()
+local loot = addon.RaidManagerLootButton
+check("кнопку здобичі створено поруч із кнопкою пугів", loot ~= nil and addon.RaidManagerPugButton ~= nil)
+check("кнопка здобичі показана", loot and loot:IsShown())
+local _, anchor = loot:GetPoint(1)
+check("кнопка здобичі стоїть під кнопкою пугів", anchor == addon.RaidManagerPugButton)
+loot._scripts.OnClick(loot)
+check("клік відкриває історію здобичі, як /loot", toggles == 1, toggles)
+
+addon.db.raid_manager_pug_button = false
+addon:RefreshRaidManagerPugButton()
+check("без кнопки пугів кнопка здобичі лишається", loot:IsShown() and not addon.RaidManagerPugButton:IsShown())
+_, anchor = loot:GetPoint(1)
+check("і переходить на місце кнопки пугів", anchor == addon.RaidManagerAddonPanel)
+
+addon.db.raid_manager_loot_button = false
+addon:RefreshRaidManagerPugButton()
+check("вимкнена в налаштуваннях кнопка здобичі прихована", not loot:IsShown())
+check("порожня панель теж прихована", not addon.RaidManagerAddonPanel:IsShown())
+addon.db.raid_manager_pug_button = true
+addon.db.raid_manager_loot_button = true
+
+ToggleLootHistoryFrame = nil
+local slashCalls = 0
+SlashCmdList.OPEN_LOOT_HISTORY = function() slashCalls = slashCalls + 1 end
+addon:RefreshRaidManagerPugButton()
+loot._scripts.OnClick(loot)
+check("без ToggleLootHistoryFrame працює через обробник /loot", slashCalls == 1 and loot:IsShown())
+SlashCmdList.OPEN_LOOT_HISTORY = nil
+addon:RefreshRaidManagerPugButton()
+check("клієнт без історії здобичі не показує кнопку", not loot:IsShown() and addon.RaidManagerPugButton:IsShown())
+
 print_orig(string.format("\n=== %d пройдено, %d провалено ===", pass, fail))
 os.exit(fail==0 and 0 or 1)

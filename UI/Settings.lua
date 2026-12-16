@@ -107,6 +107,9 @@ local SETTINGS_UK = {
   ["Enable automatic raid assistant assignment"] = "Увімкнути авто-видачу помічника в рейді",
   ["Automatically grant assistant to selected ranks / officers"] = "Автоматично давати помічника вибраним рангам / офіцерам",
   ["Print who received assistant in chat"] = "Писати в чат, кому видано помічника",
+  ["Raid frame manager buttons"] = "Кнопки під менеджером рейду",
+  ["Show the “PUG List” button"] = "Показувати кнопку «Пуги»",
+  ["Show the “Loot” button (loot history, same as /loot)"] = "Показувати кнопку «Здобич» (історія здобичі, як /loot)",
   ["Guild ranks that should automatically receive assistant:"] = "Ранги гільдії, яким автоматично видавати помічника:",
   ["Additional assistant names, comma-separated:"] = "Додаткові імена для помічника через кому:",
   ["Ranks are loaded from the guild roster. You can select multiple ranks. Names can be written without realm: Khayen, Forchun."] =
@@ -783,8 +786,18 @@ function addon:InitSettingsPages()
     end,
     true
   )
-  AddNote(generalChild, releaseLockRow,
+  local releaseLockNote = AddNote(generalChild, releaseLockRow,
     "The Release Spirit button stays visible, but GroupGuard temporarily disables it in raids. Default: 15 sec. Set 0 to disable this extra delay; Blizzard's own timer is never shortened.")
+
+  local managerButtons = AddSection(generalChild, releaseLockNote, "Raid frame manager buttons")
+  local refreshManagerButtons = function(key)
+    if addon.RefreshRaidManagerPugButton then addon:RefreshRaidManagerPugButton() end
+    SyncAll(key)
+  end
+  local pugButtonCheck = AddCheck(generalChild, managerButtons, "Show the “PUG List” button", "raid_manager_pug_button",
+    function() refreshManagerButtons("raid_manager_pug_button") end)
+  AddCheck(generalChild, pugButtonCheck, "Show the “Loot” button (loot history, same as /loot)", "raid_manager_loot_button",
+    function() refreshManagerButtons("raid_manager_loot_button") end)
 
   --------------------------------------------------
   -- 2. LFG заявки
