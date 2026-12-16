@@ -7,7 +7,12 @@ local function NormalizeRealm(realm)
   return string.lower(realm)
 end
 
+-- The player's realm never changes during a session, but this sat on every
+-- name lookup and every roster entry (two pcalls each time).
+local localRealmKey
+
 local function LocalRealmKey()
+  if localRealmKey then return localRealmKey end
   local realm
   if GetNormalizedRealmName then
     local ok, value = pcall(GetNormalizedRealmName)
@@ -17,7 +22,8 @@ local function LocalRealmKey()
     local ok, value = pcall(GetRealmName)
     if ok then realm = value end
   end
-  return NormalizeRealm(realm)
+  localRealmKey = NormalizeRealm(realm)
+  return localRealmKey
 end
 
 local function SplitNameRealm(name)
@@ -59,23 +65,34 @@ function addon:NormalizeNameKey(name)
   return GGNameKey(name)
 end
 
-local function CacheName(cache, name, value)
-  local key = GGNameKey(name)
+-- Full key plus the short (realmless) key when it may stand in for this name.
+-- One split per name: the separate helpers above each split it again.
+local function NameKeys(name)
+  local player, realm = SplitNameRealm(name)
+  if not player then return nil, nil end
+  local short = string.lower(player)
+  local realmKey = NormalizeRealm(realm)
+  if not realmKey then return short, short end
+  local key = short .. "-" .. realmKey
+  if realmKey == LocalRealmKey() then return key, short end
+  return key, nil
+end
+
+local function StoreKeys(cache, key, short, value)
   if key then cache[key] = value or true end
-  if MayUseShortFallback(name) then
-    local short = GGShortNameKey(name)
-    if short then cache[short] = value or true end
-  end
+  if short then cache[short] = value or true end
+end
+
+local function CacheName(cache, name, value)
+  local key, short = NameKeys(name)
+  StoreKeys(cache, key, short, value)
 end
 
 local function CacheLookup(cache, name)
   if not cache then return nil end
-  local key = GGNameKey(name)
+  local key, short = NameKeys(name)
   if key and cache[key] ~= nil then return cache[key] end
-  if MayUseShortFallback(name) then
-    local short = GGShortNameKey(name)
-    if short then return cache[short] end
-  end
+  if short then return cache[short] end
   return nil
 end
 
@@ -224,12 +241,12 @@ function addon:RebuildGuildCache(force)
     for i = 1, n do
       local ok, fullName, rankName, rankIndex = pcall(GetGuildRosterInfo, i)
       if ok then
-        local key = GGNameKey(fullName)
+        local key, short = NameKeys(fullName)
         if key then
-          CacheName(cache, fullName, true)
+          StoreKeys(cache, key, short, true)
           rankIndex = tonumber(rankIndex)
-          CacheName(rankIndexCache, fullName, rankIndex)
-          CacheName(rankNameCache, fullName, type(rankName) == "string" and rankName or "")
+          StoreKeys(rankIndexCache, key, short, rankIndex)
+          StoreKeys(rankNameCache, key, short, type(rankName) == "string" and rankName or "")
           if rankIndex ~= nil and type(rankName) == "string" and rankName ~= "" then
             rankNameByIndex[rankIndex] = rankName
           end
@@ -402,15 +419,13 @@ function addon:ShouldGiveRaidAssist(name)
   return false, nil
 end
 function addon:IsGuildMemberName(name)
-  local key = GGNameKey(name)
-  if not key then return false end
+  if type(name) ~= "string" or name == "" then return false end
   self:RebuildGuildCache(false)
   return CacheLookup(self._guildCache, name) and true or false
 end
 
 function addon:IsFriendName(name)
-  local key = GGNameKey(name)
-  if not key then return false end
+  if type(name) ~= "string" or name == "" then return false end
   self:RebuildFriendCache(false)
   return CacheLookup(self._friendCache, name) and true or false
 end
