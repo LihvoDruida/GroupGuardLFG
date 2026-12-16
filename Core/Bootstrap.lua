@@ -175,6 +175,7 @@ addon.DEFAULTS = {
   raid_assist_manual_names = "",
   raid_assist_notify = true,
   raid_manager_pug_button = true,
+  raid_manager_loot_button = true,
   raid_release_lock_seconds = 15,
 }
 
@@ -402,6 +403,8 @@ addon.L10N = {
     PUG_PRINT_ROW = "%d. %s • %s • %s • iLvl %s • %s",
     RAID_MANAGER_PUG_BUTTON = "PUG List",
     RAID_MANAGER_PUG_TOOLTIP = "Show raid members outside your guild and direct friends.",
+    RAID_MANAGER_LOOT_BUTTON = "Loot",
+    RAID_MANAGER_LOOT_TOOLTIP = "Open the loot history window, the same as /loot.",
   },
   ukUA = {
     UI_LANG_AUTO = "Мова клієнта гри",
@@ -626,6 +629,8 @@ addon.L10N = {
     PUG_PRINT_ROW = "%d. %s • %s • %s • iLvl %s • %s",
     RAID_MANAGER_PUG_BUTTON = "Пуги",
     RAID_MANAGER_PUG_TOOLTIP = "Показати учасників рейду не з гільдії та не з друзів.",
+    RAID_MANAGER_LOOT_BUTTON = "Здобич",
+    RAID_MANAGER_LOOT_TOOLTIP = "Відкрити вікно історії здобичі, як команда /loot.",
   },
 }
 
@@ -716,6 +721,7 @@ function addon:EnsureDB()
   if self.db.raid_assist_manual_names == nil then self.db.raid_assist_manual_names = "" end
   if self.db.raid_assist_notify == nil then self.db.raid_assist_notify = true end
   if self.db.raid_manager_pug_button == nil then self.db.raid_manager_pug_button = true end
+  if self.db.raid_manager_loot_button == nil then self.db.raid_manager_loot_button = true end
   if self.db.raid_release_lock_seconds == nil then self.db.raid_release_lock_seconds = 15 end
   self.db.raid_release_lock_seconds = tonumber(self.db.raid_release_lock_seconds) or 15
   if self.db.raid_release_lock_seconds < 0 then self.db.raid_release_lock_seconds = 0 end

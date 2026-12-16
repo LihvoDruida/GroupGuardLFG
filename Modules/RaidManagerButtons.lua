@@ -12,6 +12,32 @@ local function IsEnabled()
   return not addon.db or addon.db.raid_manager_pug_button ~= false
 end
 
+-- The /loot slash command (SLASH_OPEN_LOOT_HISTORY) only toggles Blizzard's
+-- loot history window. Call the same toggle; fall back to the slash handler on
+-- clients that expose only that.
+local function GetLootHistoryToggle()
+  local toggle = _G.ToggleLootHistoryFrame
+  if type(toggle) == "function" then return toggle end
+  local handlers = _G.SlashCmdList
+  local slash = type(handlers) == "table" and handlers.OPEN_LOOT_HISTORY or nil
+  if type(slash) == "function" then
+    return function() slash("") end
+  end
+  return nil
+end
+
+local function IsLootEnabled()
+  if addon and addon.EnsureDB and not addon.db then addon:EnsureDB() end
+  if addon.db and addon.db.raid_manager_loot_button == false then return false end
+  return GetLootHistoryToggle() ~= nil
+end
+
+function addon:OpenLootHistory()
+  local toggle = GetLootHistoryToggle()
+  if not toggle then return false end
+  return pcall(toggle) == true
+end
+
 local function IsRaidManagerAvailable()
   return _G.CompactRaidFrameManager or _G.CompactRaidFrameManagerDisplayFrame
 end
@@ -228,35 +254,46 @@ end
 
 local function GetManagedButtons()
   local buttons = {}
-  if addon.RaidManagerPugButton then table.insert(buttons, addon.RaidManagerPugButton) end
+  if addon.RaidManagerPugButton and IsEnabled() then table.insert(buttons, addon.RaidManagerPugButton) end
+  if addon.RaidManagerLootButton and IsLootEnabled() then table.insert(buttons, addon.RaidManagerLootButton) end
   return buttons
 end
 
+local function HideAllButtons()
+  if addon.RaidManagerPugButton then addon.RaidManagerPugButton:Hide() end
+  if addon.RaidManagerLootButton then addon.RaidManagerLootButton:Hide() end
+end
+
 function addon:UpdateRaidManagerPugButtonLayout()
-  local button = self.RaidManagerPugButton
   local root = GetRaidManagerRoot()
-  if not button or not root then return end
+  if not root then return end
+  local buttons = GetManagedButtons()
+  if #buttons == 0 then
+    HideAllButtons()
+    if self.RaidManagerAddonPanel then self.RaidManagerAddonPanel:Hide() end
+    return
+  end
 
   EnsureRootHooks(root)
 
   local panel = EnsureAddonPanel(root)
   if not panel then
-    button:Hide()
+    HideAllButtons()
     return
   end
 
   local rootShown = SafeCall(root, "IsShown")
   if rootShown == false then
     panel:Hide()
-    button:Hide()
+    HideAllButtons()
     return
   end
+  HideAllButtons()
 
   local bottomButton = GetReferenceLeaveButton(root)
   local rootWidth = math.max(120, SafeNumber(root, "GetWidth", 136))
   local buttonWidth = bottomButton and SafeNumber(bottomButton, "GetWidth", 124) or math.max(112, rootWidth - 24)
   local buttonHeight = bottomButton and SafeNumber(bottomButton, "GetHeight", 22) or 22
-  local buttons = GetManagedButtons()
   local spacing = 4
   local paddingTop = 8
   local paddingBottom = 8
@@ -285,13 +322,19 @@ function addon:UpdateRaidManagerPugButtonLayout()
     anchor = managedButton
   end
 
-  button:SetText(self:Tr("RAID_MANAGER_PUG_BUTTON"))
-  if IsEnabled() and IsRaidGroup() then
-    button:Enable()
-    button:SetAlpha(1)
-  else
-    button:Disable()
-    button:SetAlpha(0.45)
+  local button = self.RaidManagerPugButton
+  if button and IsEnabled() then
+    button:SetText(self:Tr("RAID_MANAGER_PUG_BUTTON"))
+    if IsRaidGroup() then
+      button:Enable()
+      button:SetAlpha(1)
+    else
+      button:Disable()
+      button:SetAlpha(0.45)
+    end
+  end
+  if self.RaidManagerLootButton then
+    self.RaidManagerLootButton:SetText(self:Tr("RAID_MANAGER_LOOT_BUTTON"))
   end
 
   for _, managedButton in ipairs(buttons) do managedButton:Show() end
@@ -337,14 +380,49 @@ function addon:CreateRaidManagerPugButton()
   return button
 end
 
+function addon:CreateRaidManagerLootButton()
+  if not IsLootEnabled() then return nil end
+  if self.RaidManagerLootButton then return self.RaidManagerLootButton end
+
+  local root = GetRaidManagerRoot()
+  local parent = root and (SafeCall(root, "GetParent") or UIParent) or UIParent
+
+  local button = CreateFrame("Button", "GroupGuardLFG_RaidManagerLootButton", parent, "UIPanelButtonTemplate")
+  button:SetText(self:Tr("RAID_MANAGER_LOOT_BUTTON"))
+  if button.Text and type(button.Text.SetJustifyH) == "function" then button.Text:SetJustifyH("CENTER") end
+
+  local strata = root and (SafeCall(root, "GetFrameStrata") or "MEDIUM") or "MEDIUM"
+  button:SetFrameStrata(strata)
+  button:SetFrameLevel((root and SafeNumber(root, "GetFrameLevel", 1) or 1) + 2)
+
+  button:SetScript("OnClick", function()
+    addon:OpenLootHistory()
+  end)
+  button:SetScript("OnEnter", function(btn)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(addon:Tr("RAID_MANAGER_LOOT_BUTTON"), 1, 0.82, 0.36)
+    GameTooltip:AddLine(addon:Tr("RAID_MANAGER_LOOT_TOOLTIP"), 0.86, 0.82, 0.72, true)
+    GameTooltip:Show()
+  end)
+  button:SetScript("OnLeave", function()
+    if GameTooltip then GameTooltip:Hide() end
+  end)
+
+  self.RaidManagerLootButton = button
+  return button
+end
+
 function addon:RefreshRaidManagerPugButton()
-  if not IsEnabled() then
-    if self.RaidManagerPugButton then self.RaidManagerPugButton:Hide() end
+  if not IsEnabled() and not IsLootEnabled() then
+    HideAllButtons()
     if self.RaidManagerAddonPanel then self.RaidManagerAddonPanel:Hide() end
     return
   end
   if not IsRaidManagerAvailable() then return end
-  self:CreateRaidManagerPugButton()
+  if IsEnabled() and not self.RaidManagerPugButton then self:CreateRaidManagerPugButton() end
+  self:CreateRaidManagerLootButton()
+  self:UpdateRaidManagerPugButtonLayout()
 end
 
 local function ScheduleRefresh(delay)
