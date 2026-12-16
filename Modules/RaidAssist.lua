@@ -97,7 +97,10 @@ function addon:ApplyRaidAssistNow(reason)
     if name then
       local isPlayer = Safe and Safe.UnitIsUnit and Safe.UnitIsUnit(unit, "player") or false
       if not isPlayer and not UnitIsAssistantOrLeader(unit) then
-        local okGive, give, why = pcall(function() return self:ShouldGiveRaidAssist(name) end)
+        -- The realm-qualified name: guild members from connected realms are
+        -- cached as Name-Realm only, and a bare name would also match a
+        -- same-named local officer.
+        local okGive, give = pcall(function() return self:ShouldGiveRaidAssist(fullName or name) end)
         if okGive and give then
           local okPromote = PromoteAssistantCompat(fullName, name)
           if okPromote then

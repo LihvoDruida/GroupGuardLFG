@@ -68,6 +68,10 @@ rm -f luac.out
 ) || fail=1
 (
   cd tools || exit 1
+  "$LUA" tests_raid_tools.lua
+) || fail=1
+(
+  cd tools || exit 1
   "$LUA" tests_lfgfilters_forever.lua
 ) || fail=1
 (
