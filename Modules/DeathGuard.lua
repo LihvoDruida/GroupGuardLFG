@@ -228,15 +228,18 @@ function DeathGuard:HookPopup(popup)
   -- Blizzard may enable Release Spirit while our configurable lock is still
   -- active. Polling only the active DEATH popup lets us re-disable it without
   -- hooks on the shared button. Once the lock expires, we stop touching it.
+  --
+  -- The hooked popup is reused for every other dialog (invites, confirmations).
+  -- A popup that is not tracked as a raid DEATH lock (CleanupPopup cleared it)
+  -- returns at once, and the popup checks run on the throttle tick rather than
+  -- on every frame. Raid joins and new DEATH popups re-arm it via Apply/OnShow.
   pcall(hookScript, popup, "OnUpdate", function(self, elapsed)
-    if not DeathGuard:IsDeathPopup(self) or not DeathGuard:IsRaidActive() then
-      DeathGuard:CleanupPopup(self)
-      return
-    end
+    local lockElapsed = popupLockElapsed[self]
+    if lockElapsed == nil then return end
 
     local dt = tonumber(elapsed) or 0
     if dt < 0 then dt = 0 end
-    popupLockElapsed[self] = (popupLockElapsed[self] or 0) + dt
+    popupLockElapsed[self] = lockElapsed + dt
 
     local total = (popupElapsed[self] or 0) + dt
     if total < DeathGuard.UPDATE_INTERVAL then
