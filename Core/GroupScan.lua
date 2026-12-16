@@ -81,8 +81,8 @@ function addon:CheckGroup()
   for i = 1, num do
     local unit = unitPrefix .. i
     local Safe = self.Safe
-    local _, name, server
-    if Safe and Safe.UnitFullName then _, name, server = Safe.UnitFullName(unit) end
+    local fullName, name, server
+    if Safe and Safe.UnitFullName then fullName, name, server = Safe.UnitFullName(unit) end
     if not name then
       sawNil = true
     else
@@ -94,7 +94,8 @@ function addon:CheckGroup()
       if not (self.IsForeverClient and self:IsForeverClient()) then
         realmForExempt = server or (self.SafeText and self:SafeText(self.realm_name) or self.realm_name)
       end
-      local ignoreSocial = self:ShouldIgnoreFilteredUnit(unit, name, guild_name)
+      -- Friends and guild members from other realms are cached as Name-Realm.
+      local ignoreSocial = self:ShouldIgnoreFilteredUnit(unit, fullName or name, guild_name)
       if not ignoreSocial and not self:IsExemptUnit(name, realmForExempt, guild_name) then
         if self.db.scan_group_names and self:IsFlaggedText(name) then
           return true, name, "name", nil

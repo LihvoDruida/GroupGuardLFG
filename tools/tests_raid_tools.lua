@@ -54,5 +54,27 @@ check("рядовий учасник гільдії не отримує асис
 check("однофамілець офіцера з чужого реалму не отримує асистента", got:find("Bob", 1, true) == nil, got)
 check("промоутовано рівно одного", count == 1, count)
 
+print_orig("\n--- Друзі з інших реалмів у скані групи ---")
+-- raid2 "Officer-OtherRealm" is now a friend whose name matches a flag rule.
+C_FriendList = {
+  GetNumFriends = function() return 1 end,
+  GetFriendInfoByIndex = function() return { name = "Officer-OtherRealm" } end,
+}
+addon.db.flag_rules = "officer"
+addon.db.scan_group_names = true
+addon.db.show_in_raid = true
+addon.db.social_ignore_friends = true
+addon.db.social_ignore_guild = false
+addon.IsDisabledNow = function() return false end
+guild = {}
+roster = { { "Leader", nil }, { "Officer", "OtherRealm" } }
+addon:RebuildCaches()
+addon:InvalidateSocialCaches()
+local detected, who = addon:CheckGroup()
+check("друг з іншого реалму не спрацьовує, коли друзів ігнорують", not detected, who)
+addon.db.social_ignore_friends = false
+detected = addon:CheckGroup()
+check("без ігнорування друзів правило спрацьовує", detected == true)
+
 print_orig(string.format("\n=== %d пройдено, %d провалено ===", pass, fail))
 os.exit(fail==0 and 0 or 1)

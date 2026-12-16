@@ -549,13 +549,13 @@ function addon:ScanGroupOffenders()
       local key = NameKey(name)
       local ignoreSocial, socialStatus = false, nil
       if self.ShouldIgnoreFilteredUnit then
-        local okSocial, ignored, status = pcall(function() return self:ShouldIgnoreFilteredUnit(unit, name, guildName) end)
+        local okSocial, ignored, status = pcall(function() return self:ShouldIgnoreFilteredUnit(unit, fullName or name, guildName) end)
         if okSocial then
           ignoreSocial = ignored and true or false
           socialStatus = status
         end
       elseif self.GetUnitSocialStatus then
-        local okStatus, status = pcall(function() return self:GetUnitSocialStatus(unit, name, guildName) end)
+        local okStatus, status = pcall(function() return self:GetUnitSocialStatus(unit, fullName or name, guildName) end)
         if okStatus then socialStatus = status end
       end
 
