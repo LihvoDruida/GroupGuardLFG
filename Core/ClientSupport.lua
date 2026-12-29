@@ -3,7 +3,7 @@
 -- much of the modern 12.x runtime, while exposing the VanillaStyle group finder.
 local addonName, addon = ...
 
-local type, tonumber, tostring = type, tonumber, tostring
+local type, tonumber, tostring, ipairs = type, tonumber, tostring, ipairs
 
 local function HasFunction(tbl, key)
   return type(tbl) == "table" and type(tbl[key]) == "function"
@@ -36,6 +36,62 @@ function addon:UsesRealmQualifiedPlayerNames()
   return not self:IsForeverClient()
 end
 
+-- Blizzard project IDs (Blizzard_ProjectConstants and FrameXML Constants.lua).
+-- One 12.x executable runs several game types: Mainline, Camelot (WoW Forever)
+-- and Plunderstorm (WoWLabs). WOW_PROJECT_CAMELOT is only defined while the
+-- Camelot game type is loaded, so the numeric values are kept as fallbacks.
+local PROJECT_IDS = {
+  MAINLINE = 1, CLASSIC = 2, WOWLABS = 3, BURNING_CRUSADE_CLASSIC = 5,
+  WRATH_CLASSIC = 11, CATACLYSM_CLASSIC = 14, CAMELOT = 18, MISTS_CLASSIC = 19,
+}
+
+local function ProjectID(name)
+  return tonumber(_G["WOW_PROJECT_" .. name]) or PROJECT_IDS[name]
+end
+
+-- Classic variants by project, with the interface major version as fallback.
+local CLASSIC_VARIANTS = {
+  { project = "CLASSIC", variant = "era", major = 1 },
+  { project = "BURNING_CRUSADE_CLASSIC", variant = "tbc", major = 2 },
+  { project = "WRATH_CLASSIC", variant = "wrath", major = 3 },
+  { project = "CATACLYSM_CLASSIC", variant = "cata", major = 4 },
+  { project = "MISTS_CLASSIC", variant = "mists", major = 5 },
+}
+
+local CLIENT_NAMES = {
+  forever = "WoW Forever (Camelot)",
+  plunderstorm = "Plunderstorm (WoWLabs)",
+  wowhack = "Retail (WoWHack)",
+  retail = "Retail",
+  era = "Classic Era",
+  sod = "Season of Discovery",
+  tbc = "Burning Crusade Classic",
+  wrath = "Wrath of the Lich King Classic",
+  cata = "Cataclysm Classic",
+  mists = "Mists of Pandaria Classic",
+  unknown = "Unknown client",
+}
+
+local BUILD_CHANNEL_NAMES = { beta = "Beta", ptr = "PTR", test = "Test" }
+
+-- A boolean client query. Never trusts an unreadable (secret) answer.
+local function QueryFlag(fn)
+  if type(fn) ~= "function" then return false end
+  local ok, value = pcall(function() return fn() == true end)
+  return ok and value == true
+end
+
+local function GameRule(name)
+  return QueryFlag(type(C_GameRules) == "table" and C_GameRules[name] or nil)
+end
+
+local function BuildChannel()
+  if QueryFlag(IsBetaBuild) then return "beta" end
+  if QueryFlag(IsPublicTestClient) then return "ptr" end
+  if QueryFlag(IsTestBuild) then return "test" end
+  return "live"
+end
+
 function addon:RefreshClientCapabilities()
   local version, build, buildDate, interfaceVersion = nil, nil, nil, nil
   if type(GetBuildInfo) == "function" then
@@ -47,12 +103,37 @@ function addon:RefreshClientCapabilities()
 
   local versionText = type(version) == "string" and version or ""
   local iface = interfaceVersion or 0
-  local isForever = (iface >= 16000 and iface < 17000) or versionText:match("^1%.60%.") ~= nil
-  local isRetail12 = iface >= 120000 and iface < 130000
   local project = self.SafeNumber and self:SafeNumber(WOW_PROJECT_ID) or tonumber(WOW_PROJECT_ID)
-  local isMainline = not isForever and ((WOW_PROJECT_MAINLINE ~= nil and project == WOW_PROJECT_MAINLINE) or iface >= 100000)
-  local isClassic = not isForever and not isMainline and iface >= 10000 and iface < 100000
-  local isClassicEra = isClassic and ((WOW_PROJECT_CLASSIC ~= nil and project == WOW_PROJECT_CLASSIC) or iface < 20000)
+  local mainlineID, wowlabsID, camelotID = ProjectID("MAINLINE"), ProjectID("WOWLABS"), ProjectID("CAMELOT")
+
+  -- WoW Forever is the Camelot game type. Its project ID is authoritative: the
+  -- same game type can ship on a 12.x interface. The 16xxx interface / 1.60.x
+  -- version only identify it when the project says nothing contradictory.
+  local foreverBuild = (iface >= 16000 and iface < 17000) or versionText:match("^1%.60%.") ~= nil
+  local isForever = (project ~= nil and project == camelotID)
+    or (foreverBuild and project ~= mainlineID and project ~= wowlabsID)
+  local isPlunderstorm = not isForever and ((project ~= nil and project == wowlabsID) or GameRule("IsPlunderstorm"))
+  local isMainline = not isForever and not isPlunderstorm and not self:IsClassicProjectID(project)
+    and ((project ~= nil and project == mainlineID) or iface >= 100000)
+  local isWoWHack = isMainline and GameRule("IsWoWHack")
+  local isRetail12 = isMainline and iface >= 120000 and iface < 130000
+
+  local classicVariant
+  if not isForever and not isPlunderstorm and not isMainline then
+    for _, entry in ipairs(CLASSIC_VARIANTS) do
+      if project ~= nil and project == ProjectID(entry.project) then classicVariant = entry.variant; break end
+    end
+    if not classicVariant and iface >= 10000 and iface < 100000 then
+      local major = math.floor(iface / 10000)
+      for _, entry in ipairs(CLASSIC_VARIANTS) do
+        if entry.major == major then classicVariant = entry.variant; break end
+      end
+      classicVariant = classicVariant or "era"
+    end
+  end
+  local isClassic = classicVariant ~= nil
+  local isClassicEra = classicVariant == "era"
+
   local seasonID
   if isClassicEra and C_Seasons and type(C_Seasons.GetActiveSeason) == "function" then
     local ok, id = pcall(C_Seasons.GetActiveSeason)
@@ -61,21 +142,33 @@ function addon:RefreshClientCapabilities()
     end
   end
   local discoveryID = Enum and Enum.SeasonID and Enum.SeasonID.SeasonOfDiscovery
+  local isSeasonOfDiscovery = isClassicEra and discoveryID ~= nil and seasonID == discoveryID
+  if isSeasonOfDiscovery then classicVariant = "sod" end
 
   self.Client = self.Client or {}
   self.Client.version = versionText
   self.Client.build = build
   self.Client.buildDate = buildDate
   self.Client.interfaceVersion = iface
+  self.Client.projectID = project
   self.Client.isForever = isForever
+  self.Client.isPlunderstorm = isPlunderstorm
+  self.Client.isWoWHack = isWoWHack
   self.Client.isRetail12 = isRetail12
   self.Client.isRetail = isMainline
   self.Client.isClassic = isClassic
   self.Client.isClassicEra = isClassicEra
+  self.Client.classicVariant = classicVariant
   self.Client.seasonID = seasonID
-  self.Client.isSeasonOfDiscovery = isClassicEra and discoveryID ~= nil and seasonID == discoveryID
-  self.Client.flavor = isForever and "forever" or (isMainline and "retail" or (self.Client.isSeasonOfDiscovery and "sod" or (isClassic and "classic" or "unknown")))
-  self.Client.groupFinderStyle = isForever and "vanilla-style" or (isMainline and "mainline" or (isClassic and "classic" or "unknown"))
+  self.Client.isSeasonOfDiscovery = isSeasonOfDiscovery
+  self.Client.isHardcore = GameRule("IsHardcoreActive")
+  self.Client.buildChannel = BuildChannel()
+  self.Client.gameType = isForever and "camelot" or (isPlunderstorm and "plunderstorm"
+    or (isWoWHack and "wowhack" or (isMainline and "mainline" or (isClassic and "classic" or "unknown"))))
+  self.Client.flavor = isForever and "forever" or (isPlunderstorm and "plunderstorm" or (isMainline and "retail"
+    or (isSeasonOfDiscovery and "sod" or (isClassic and "classic" or "unknown"))))
+  self.Client.groupFinderStyle = isForever and "vanilla-style" or (isMainline and "mainline" or (isClassic and "classic" or "none"))
+  self.Client.displayName = nil
 
   local caps = self.Client.capabilities or {}
   self.Client.capabilities = caps
@@ -121,6 +214,34 @@ function addon:RefreshClientCapabilities()
   caps.frameMarkers = isRetail12 or isForever or _G.CompactRaidFrameContainer ~= nil or _G.CompactPartyFrame ~= nil
 
   return self.Client
+end
+
+function addon:IsClassicProjectID(project)
+  if project == nil then return false end
+  for _, entry in ipairs(CLASSIC_VARIANTS) do
+    if project == ProjectID(entry.project) then return true end
+  end
+  return false
+end
+
+-- Human-readable client identity, e.g. "WoW Forever (Camelot) 1.60.1.70862 · PTR".
+function addon:GetClientDisplayName()
+  if not self.Client then self:RefreshClientCapabilities() end
+  local client = self.Client or {}
+  if client.displayName then return client.displayName end
+  local key = client.isForever and "forever" or (client.isPlunderstorm and "plunderstorm"
+    or (client.isWoWHack and "wowhack" or (client.isRetail and "retail" or (client.classicVariant or "unknown"))))
+  local text = CLIENT_NAMES[key] or CLIENT_NAMES.unknown
+  local version = TrimText(client.version)
+  if version then
+    local build = TrimText(tostring(client.build or ""))
+    text = text .. " " .. version .. ((build and not version:find(build, 1, true)) and ("." .. build) or "")
+  end
+  if client.isHardcore then text = text .. " · Hardcore" end
+  local channel = BUILD_CHANNEL_NAMES[client.buildChannel or ""]
+  if channel then text = text .. " · " .. channel end
+  client.displayName = text
+  return text
 end
 
 function addon:IsForeverClient()

@@ -195,6 +195,29 @@ check("SoD uses active season enum",client(11508,"1.15.8",2).flavor=="sod")
 C_Seasons.GetActiveSeason=function() return 10 end
 check("other seasons are not mislabeled SoD",client(11508,"1.15.8",2).isSeasonOfDiscovery==false)
 C_Seasons=nil
+-- Custom game types share one 12.x executable; the project ID decides.
+check("Forever on a 12.x interface is still Forever (Camelot project)",client(120107,"12.1.7",18).isForever==true)
+check("Forever on a 12.x interface is not counted as Retail 12",client(120107,"12.1.7",18).isRetail12==false)
+check("real Forever project ID is recognized",client(16001,"1.60.1",18).gameType=="camelot")
+check("Plunderstorm is not Retail",client(120107,"12.1.7",3).flavor=="plunderstorm" and addon.Client.isRetail==false and addon.Client.isRetail12==false)
+C_GameRules={IsWoWHack=function() return true end}
+check("WoWHack game mode stays Retail but is named",client(120107,"12.1.7",1).flavor=="retail" and addon.Client.gameType=="wowhack" and addon:GetClientDisplayName():find("WoWHack",1,true)~=nil)
+C_GameRules={IsHardcoreActive=function() return true end}
+IsPublicTestClient=function() return true end
+check("Forever name includes version, build, Hardcore and PTR",client(16001,"1.60.1",18) and addon:GetClientDisplayName()=="WoW Forever (Camelot) 1.60.1.test · Hardcore · PTR")
+C_GameRules=nil; IsPublicTestClient=nil
+IsBetaBuild=function() return true end
+check("beta build is labeled",client(120107,"12.1.7",1) and addon:GetClientDisplayName():find("· Beta",1,true)~=nil)
+IsBetaBuild=nil
+C_GameRules={IsHardcoreActive=function() error("secret") end}
+check("unreadable game rule is not trusted",client(120107,"12.1.7",1).isHardcore==false)
+C_GameRules=nil
+check("Retail name",client(120107,"12.1.7",1) and addon:GetClientDisplayName()=="Retail 12.1.7.test")
+check("Anniversary/TBC Classic by project",client(20505,"2.5.5",5).classicVariant=="tbc" and addon:GetClientDisplayName():find("Burning Crusade Classic",1,true)==1)
+check("Mists Classic by project",client(50504,"5.5.4",19).classicVariant=="mists" and addon.Client.flavor=="classic")
+check("Classic variant from interface when project is unknown",client(30405,"3.4.5",nil).classicVariant=="wrath")
+check("a Mainline project on a 16xxx build is not Forever",client(16001,"1.60.1",1).isForever==false)
+check("display name is cached until the next refresh",addon:GetClientDisplayName()==addon.Client.displayName)
 client(16001,"1.60.1",2)
 local originalWho={}
 LFGWhoListFrame=originalWho
@@ -272,6 +295,26 @@ addon:RebuildFriendCache(true)
 check("Battle.net friends are collected via BNGetNumFriends",addon:IsFriendName("Bnetpal-AzjolNerub"))
 check("Battle.net characters on another WoW project are ignored",not addon:IsFriendName("Classicpal-AzjolNerub"))
 C_BattleNet=nil; BNGetNumFriends=nil
+-- Before PLAYER_LOGIN only the display realm name exists; it must not stick.
+do
+  local savedNormalized, savedRealm, savedFriends = GetNormalizedRealmName, GetRealmName, C_FriendList
+  client(120107,"12.1.7",1)
+  GetNormalizedRealmName=function() return nil end
+  GetRealmName=function() return "Azjol-Nerub" end
+  C_FriendList={
+   IsLegacyFriendSystemEnabled=function() return true end,
+   GetNumFriends=function() return 1 end,
+   GetFriendInfoByIndex=function() return {name="Bob"} end,
+  }
+  assert(loadfile("../Core/Social.lua"))("GroupGuardLFG",addon)
+  addon:RebuildFriendCache(true)
+  check("same-realm friend matches with the display realm before login",addon:IsFriendName("Bob-AzjolNerub"))
+  GetNormalizedRealmName=function() return "Silvermoon" end
+  check("normalized realm replaces the pre-login fallback",addon:IsFriendName("Bob-Silvermoon") and not addon:IsFriendName("Bob-AzjolNerub"))
+  GetNormalizedRealmName, GetRealmName, C_FriendList = savedNormalized, savedRealm, savedFriends
+  assert(loadfile("../Core/Social.lua"))("GroupGuardLFG",addon)
+  client(16001,"1.60.1",2)
+end
 local guildCalls,oldGuildCalls=0,0
 C_GuildInfo={GuildRoster=function() guildCalls=guildCalls+1 end}
 GuildRoster=function() oldGuildCalls=oldGuildCalls+1 end

@@ -1209,7 +1209,8 @@ local function PrintDebugInfo(mode)
     end
   end
 
-  local clientName = addon.Client and addon.Client.flavor or "unknown"
+  local clientName = addon.GetClientDisplayName and addon:GetClientDisplayName()
+    or (addon.Client and addon.Client.flavor) or "unknown"
   print(addon:Tr("CMD_LFG_FRAME_STATE", "Client", clientName))
   print(addon:Tr("CMD_LFG_FRAME_STATE", "LFG root", root and addon:Tr("CMD_YES") or addon:Tr("CMD_NO")))
   print(addon:Tr("CMD_LFG_FRAME_STATE", "Search/Browse", sp and addon:Tr("CMD_YES") or addon:Tr("CMD_NO")))
@@ -1443,6 +1444,7 @@ SlashCmdList.GROUPGUARDLFGSTATE = function()
 
   print(addon:Tr("CMD_STATE_TITLE"))
   print(addon:Tr("CMD_VERSION", tostring(addon.version), tostring(addon.codename)))
+  if addon.GetClientDisplayName then print(addon:Tr("CMD_CLIENT", addon:GetClientDisplayName())) end
   print(addon:Tr("CMD_IS_IN_INSTANCE", tostring(inInst), tostring(instType)))
   print(addon:Tr("CMD_GET_INSTANCE_INFO", tostring(name), tostring(instanceType)))
   print(addon:Tr("CMD_DB_RESTRICTED", disBG, disArena))

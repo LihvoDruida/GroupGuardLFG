@@ -18,12 +18,20 @@ local function LocalRealmKey()
     local ok, value = pcall(GetNormalizedRealmName)
     if ok then realm = value end
   end
-  if (not realm or realm == "") and GetRealmName then
-    local ok, value = pcall(GetRealmName)
-    if ok then realm = value end
+  if type(realm) == "string" and realm ~= "" then
+    localRealmKey = NormalizeRealm(realm)
+    return localRealmKey
   end
-  localRealmKey = NormalizeRealm(realm)
-  return localRealmKey
+  -- GetNormalizedRealmName is not ready before PLAYER_LOGIN. The display name
+  -- ("Azjol-Nerub") must be normalized like UnitFullName realms ("AzjolNerub")
+  -- and is never cached, so the real normalized name wins once it exists.
+  if GetRealmName then
+    local ok, value = pcall(GetRealmName)
+    if ok and type(value) == "string" then
+      return NormalizeRealm((value:gsub("[%s%-]", "")))
+    end
+  end
+  return nil
 end
 
 local function SplitNameRealm(name)

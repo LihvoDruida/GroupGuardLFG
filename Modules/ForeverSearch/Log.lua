@@ -28,7 +28,8 @@ end
 function NS.Context()
     local version, build, buildDate, interface = GetBuildInfo()
     return { addonVersion = addon.version, version = version, build = build,
-        buildDate = buildDate, interface = interface, locale = GetLocale() }
+        buildDate = buildDate, interface = interface, locale = GetLocale(),
+        client = addon.GetClientDisplayName and addon:GetClientDisplayName() or nil }
 end
 
 function NS.Summary(run)
