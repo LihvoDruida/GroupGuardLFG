@@ -24,30 +24,6 @@ local function SafeGroupCount()
   return ok and tonumber(value) or 0
 end
 
-local function CanReadValue(value)
-  if addon and addon.Safe and addon.Safe.CanReadValue then return addon.Safe.CanReadValue(value) end
-  if type(canaccessvalue) == "function" then
-    local ok, allowed = pcall(canaccessvalue, value)
-    if not ok or allowed ~= true then return false end
-  end
-  if type(issecretvalue) == "function" then
-    local ok, secret = pcall(issecretvalue, value)
-    if not ok or secret == true then return false end
-  end
-  return value ~= nil
-end
-
-local function SafeNumber(value, fallback)
-  fallback = fallback or 0
-  if not CanReadValue(value) then return fallback end
-  local valueType = type(value)
-  if valueType == "number" then return value end
-  if valueType == "string" then return tonumber(value) or fallback end
-  local ok, n = pcall(tonumber, value)
-  if ok and type(n) == "number" then return n end
-  return fallback
-end
-
 local function NameKey(name)
   if type(name) ~= "string" or name == "" then return nil end
   return (name:match("^([^-]+)") or name)
@@ -106,43 +82,26 @@ local function BuildUnitTarget(unit, fallbackName, fallbackRealm)
   }
 end
 
+-- Resolve a saved target against the current roster. Unit tokens shift when
+-- people leave, so the identity (name plus realm) is always compared. A short
+-- name is not enough: "Bob-RealmA" who already left must not resolve to
+-- "Bob-RealmB" and get that player removed.
 local function FindGroupMemberTarget(target)
-  local wantedName, wantedFull, wantedKey, wantedShortKey
-
-  if type(target) == "table" then
-    wantedName = target.name or target.fullName
-    wantedFull = target.fullName or target.name
-    wantedKey = NormalizeUnitName(wantedFull)
-    wantedShortKey = NormalizeUnitName(wantedName)
-    local Safe = addon and addon.Safe
-    if target.unit and Safe and Safe.UnitExists and Safe.UnitExists(target.unit) then
-      local t = BuildUnitTarget(target.unit)
-      if t and ((wantedKey and (t.key == wantedKey or t.shortKey == wantedKey))
-          or (wantedShortKey and (t.shortKey == wantedShortKey or t.key == wantedShortKey))) then
-        return t
-      end
-    end
-  else
-    wantedName = target
-    wantedFull = target
-    wantedKey = NormalizeUnitName(target)
-    wantedShortKey = NormalizeUnitName(ShortName(target))
-  end
-
-  if not wantedKey and not wantedShortKey then return nil end
+  local isTable = type(target) == "table"
+  local wantedKey = addon:GetIdentityKey(isTable and (target.fullName or target.name) or target)
+  if not wantedKey then return nil end
 
   local function checkUnit(unit)
     local Safe = addon and addon.Safe
     if not unit or (Safe and Safe.UnitExists and not Safe.UnitExists(unit)) then return nil end
     local t = BuildUnitTarget(unit)
-    if not t then return nil end
-    if (wantedKey and t.key == wantedKey)
-        or (wantedKey and t.shortKey == wantedKey)
-        or (wantedShortKey and t.shortKey == wantedShortKey)
-        or (wantedShortKey and t.key == wantedShortKey) then
-      return t
-    end
+    if t and addon:GetIdentityKey(t.fullName) == wantedKey then return t end
     return nil
+  end
+
+  if isTable and target.unit then
+    local found = checkUnit(target.unit)
+    if found then return found end
   end
 
   local num = SafeGroupCount()
@@ -215,58 +174,50 @@ local function TryUninviteTarget(target)
 
   TryDemoteIfNeeded(resolved)
 
-  local identifiers = {}
-  -- Since 3.0.8 uninvite takes a player name. Prefer full realm-qualified name
-  -- for cross-realm groups and keep short name only as a compatibility fallback.
-  if resolved.fullName then identifiers[#identifiers + 1] = resolved.fullName end
-  if resolved.name and resolved.name ~= resolved.fullName then identifiers[#identifiers + 1] = resolved.name end
-
-  local attempted = false
-  local lastErr = nil
-  local used = {}
-
-  for _, id in ipairs(identifiers) do
-    if id and not used[id] then
-      used[id] = true
-      attempted = true
-      local ok, err
-      if addon.Safe and addon.Safe.PartyCall then
-        ok, err = addon.Safe.PartyCall("UninviteUnit", UninviteUnit, id, nil, true)
-      elseif modernUninvite then
-        ok, err = pcall(C_PartyInfo.UninviteUnit, id, nil, true)
-      else
-        ok, err = pcall(UninviteUnit, id)
-      end
-      if ok then
-        -- A successful request is enough. Sending both Name-Realm and Name
-        -- duplicated removal requests before the roster event could arrive.
-        return true, nil, resolved
-      else
-        lastErr = err
-      end
-    end
+  -- Since 3.0.8 uninvite takes a player name. Only the exact identity is sent:
+  -- retrying a cross-realm target by its short name could remove a local
+  -- player with the same name.
+  local ok, err
+  if addon.Safe and addon.Safe.PartyCall then
+    ok, err = addon.Safe.PartyCall("UninviteUnit", UninviteUnit, resolved.fullName, nil, true)
+  elseif modernUninvite then
+    ok, err = pcall(C_PartyInfo.UninviteUnit, resolved.fullName, nil, true)
+  else
+    ok, err = pcall(UninviteUnit, resolved.fullName)
   end
-
-  if not attempted then return false, "no_identifier", resolved end
-  return false, tostring(lastErr or "uninvite_failed"), resolved
+  if ok then return true, nil, resolved end
+  return false, tostring(err or "uninvite_failed"), resolved
 end
 
-local function TargetDisplayName(target)
-  if type(target) == "table" then
-    return target.fullName or target.name or target.unit or "?"
+-- Repeated clicks in combat must not queue the same player several times.
+local function QueueKicks(targets)
+  local queue, seen = addon._kickQueue or {}, {}
+  local function keyOf(target)
+    return addon:GetIdentityKey(type(target) == "table" and (target.fullName or target.name) or target)
   end
-  return tostring(target or "?")
+  for _, queued in ipairs(queue) do
+    local key = keyOf(queued)
+    if key then seen[key] = true end
+  end
+  for _, target in ipairs(targets) do
+    local key = keyOf(target)
+    if key and not seen[key] then
+      seen[key] = true
+      queue[#queue + 1] = target
+    end
+  end
+  addon._kickQueue = queue
+  addon._kickQueueNeedsClick = true
 end
 
 function addon:KickNamesSequential(targets, delayStep)
   if type(targets) ~= "table" or #targets == 0 then return end
   delayStep = tonumber(delayStep) or 0.15
 
+  -- Етап 1: бій та обмеження Blizzard — лише поставити в чергу.
   local Safe = addon and addon.Safe
   if Safe and Safe.UnitAffectingCombat and Safe.UnitAffectingCombat("player") then
-    self._kickQueue = self._kickQueue or {}
-    for _, n in ipairs(targets) do table.insert(self._kickQueue, n) end
-    self._kickQueueNeedsClick = true
+    QueueKicks(targets)
     print((addon.printPrefix or "GroupGuard LFG:"), addon:Tr("REMOVE_QUEUE_COMBAT"))
     return
   end
@@ -275,18 +226,18 @@ function addon:KickNamesSequential(targets, delayStep)
   -- combat; queue instead of producing ADDON_ACTION_BLOCKED per target.
   local restriction = Safe and Safe.ActiveActionRestriction and Safe.ActiveActionRestriction()
   if restriction then
-    self._kickQueue = self._kickQueue or {}
-    for _, n in ipairs(targets) do table.insert(self._kickQueue, n) end
-    self._kickQueueNeedsClick = true
+    QueueKicks(targets)
     print((addon.printPrefix or "GroupGuard LFG:"), addon:Tr("REMOVE_QUEUE_RESTRICTED", Safe.ActionRestrictionLabel(restriction)))
     return
   end
 
+  -- Етап 2: права лідера або помічника.
   if not PlayerCanManageGroup() then
     print((addon.printPrefix or "GroupGuard LFG:"), addon:Tr("NO_REMOVE_RIGHTS"))
     return
   end
 
+  -- Етап 3: запити на видалення.
   -- Important: C_PartyInfo.UninviteUnit / legacy UninviteUnit are sensitive to protected execution.
   -- Run all remove attempts synchronously from the user's button click.
   self:BeginActionSequence("group_remove", 1.4)
@@ -307,6 +258,7 @@ function addon:KickNamesSequential(targets, delayStep)
     end
   end
 
+  -- Етап 4: перевірити фактичний склад, бо сам виклик не повідомляє результату.
   local verifyDelay = 0.75
   local function verifyRemoval()
     local removed, failed = 0, initialFailed
@@ -471,8 +423,7 @@ function addon:CreateKickButton()
 
     local Safe = addon and addon.Safe
     if Safe and Safe.UnitAffectingCombat and Safe.UnitAffectingCombat("player") then
-      addon._kickQueue = addon._kickQueue or {}
-      for _, n in ipairs(toKick) do table.insert(addon._kickQueue, n) end
+      QueueKicks(toKick)
       print((addon.printPrefix or "GroupGuard LFG:"), addon:Tr("REMOVE_QUEUE_COMBAT"))
       return
     end
@@ -528,19 +479,24 @@ function addon:ScanGroupOffenders()
     return
   end
 
-  local unitPrefix = SafeIsInRaid() and "raid" or "party"
+  -- Етап 1: межі складу. GetNumGroupMembers includes the player in a party,
+  -- so partyN ends one short of it, exactly as in CheckGroup.
+  local inRaid = SafeIsInRaid()
+  local unitPrefix = inRaid and "raid" or "party"
   local num = SafeGroupCount()
+  if not inRaid then num = math.min(num - 1, 4) end
   local offenders = {}
   local offenderKeys = {}
   local offenderTargets = {}
   local socialKeys = {}
 
+  -- Етап 2: оцінити кожного учасника, крім самого гравця (у рейді він теж raidN).
   for i = 1, num do
     local unit = unitPrefix .. i
     local Safe = self.Safe
     local fullName, name, server
     if Safe and Safe.UnitFullName then fullName, name, server = Safe.UnitFullName(unit) end
-    if name then
+    if name and not (Safe.UnitIsUnit and Safe.UnitIsUnit(unit, "player")) then
       local guildName = nil
       if self.Safe and self.Safe.GuildName then
         guildName = self.Safe.GuildName(unit)
@@ -583,6 +539,7 @@ function addon:ScanGroupOffenders()
     end
   end
 
+  -- Етап 3: опублікувати результат для кнопок і міток.
   self._groupOffenders = offenders
   self._groupOffenderKeys = offenderKeys
   self._groupOffenderTargets = offenderTargets
@@ -590,10 +547,12 @@ function addon:ScanGroupOffenders()
   if self.ScheduleFrameMarkerUpdate then self:ScheduleFrameMarkerUpdate(0.02) end
 
   -- Sync alertedNames: remove entries for players no longer among offenders,
-  -- so they can be re-alerted if they leave and rejoin the group.
+  -- so they can be re-alerted if they leave and rejoin the group. Alerts are
+  -- remembered by short name while offenders are keyed Name-Realm, hence the
+  -- normalized lookup: otherwise cross-realm players were re-alerted each scan.
   self._alertedNames = self._alertedNames or {}
   for n in pairs(self._alertedNames) do
-    if not offenders[n] then
+    if not offenders[n] and not offenderKeys[NormalizeUnitName(n) or ""] then
       self._alertedNames[n] = nil
     end
   end
@@ -603,10 +562,11 @@ function addon:ScanGroupOffenders()
   local count = 0
   for _ in pairs(offenders) do count = count + 1 end
 
-  if count == 0 then
+  -- _needsRecheck belongs to CheckGroup. Clearing it here cancelled the retry
+  -- ticker that CheckGroup had armed a moment earlier for unresolved names.
+  if count == 0 and not self._needsRecheck then
     self._alertActive = false
     self._placeholderShown = false
-    self._needsRecheck = false
   end
 
   self:UpdateBannerGroupButtons()
@@ -655,6 +615,8 @@ function addon:ScheduleNeedsRecheck(maxAttempts, interval)
       addon._needsRecheck = false
       t:Cancel()
       addon._needsRecheckTimer = nil
+      -- The banner's remove button needs the offender list, not just a name.
+      addon:ScanGroupOffenders()
 
       -- show/update alert consistently, unless startup/action suppression is active
       if not (addon.ShouldSuppressAlerts and addon:ShouldSuppressAlerts("needs_recheck")) then

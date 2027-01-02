@@ -93,8 +93,6 @@ end
 -- =========================================================
 
 local function CanAccess(v)
-  if v == nil then return false end
-
   -- Do not call IsMidnightOrLater here.
   -- In modular builds this helper can be local to another file, and WoW can also expose
   -- different API behavior by client. Direct guarded checks are safer and fast enough.
@@ -108,7 +106,8 @@ local function CanAccess(v)
     if not ok or secret then return false end
   end
 
-  return true
+  -- Comparing a secret value is itself an error, so nil is tested last.
+  return v ~= nil
 end
 
 function addon:CanAccess(v)
@@ -137,7 +136,7 @@ local function LowerLite(text)
 end
 
 local function NormalizeForRules(value)
-  if not value or not CanAccess(value) then return nil end
+  if not CanAccess(value) or value == false then return nil end
   local ok, text = pcall(tostring, value)
   if not ok or not text or text == "" then return nil end
   return LowerLite(text)
@@ -245,7 +244,7 @@ end
 
 function addon:GetLanguageScriptReason(text)
   if not (self.db and self.db.language_detect_enabled and self.db.language_detect_scripts) then return nil end
-  if not text or not CanAccess(text) then return nil end
+  if not CanAccess(text) then return nil end
 
   -- UTF-8 byte-range signals. These are script hints only, not nationality detection.
   for _, detector in ipairs(LANGUAGE_SCRIPT_DETECTORS) do
@@ -263,6 +262,10 @@ end
 local FALSE_RESULT = { false }
 
 function addon:GetFlagReason(text)
+  -- Етап 1: секретний текст не можна ні порівнювати, ні робити ключем кешу.
+  if not CanAccess(text) then return false, nil end
+
+  -- Етап 2: готовий вердикт із кешу.
   local memoKey = type(text) == "string" and text ~= "" and text or nil
   if memoKey then
     local memo = self._ruleMemo[memoKey]
@@ -278,6 +281,7 @@ function addon:GetFlagReason(text)
     rules = self._flagRules
   end
 
+  -- Етап 3: правила користувача мають пріоритет над мовними ознаками.
   local flagged, reason = false, nil
   for i = 1, #rules do
     local rule = rules[i]
@@ -292,6 +296,7 @@ function addon:GetFlagReason(text)
     if reason then flagged = true end
   end
 
+  -- Етап 4: запам'ятати вердикт; кеш обмежений RULE_MEMO_LIMIT.
   if memoKey then
     if self._ruleMemoCount >= RULE_MEMO_LIMIT then self:ClearRuleMemo() end
     if self._ruleMemo[memoKey] == nil then self._ruleMemoCount = self._ruleMemoCount + 1 end

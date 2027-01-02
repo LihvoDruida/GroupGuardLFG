@@ -3,7 +3,9 @@ local addonName, addon = ...
 
 local function NormalizeRealm(realm)
   if type(realm) ~= "string" or realm == "" then return nil end
-  realm = realm:gsub("%s+", "")
+  -- GetNormalizedRealmName() drops spaces and hyphens, GetRealmName() keeps
+  -- them. Early in login only the latter answers, so both must give one key.
+  realm = realm:gsub("[%s%-]+", "")
   return string.lower(realm)
 end
 
@@ -63,6 +65,18 @@ end
 
 function addon:NormalizeNameKey(name)
   return GGNameKey(name)
+end
+
+-- Exact identity of one player. "Bob" and "Bob-OwnRealm" are the same person;
+-- "Bob-OtherRealm" is someone else. Actions against a player (kick, recheck)
+-- must use this key and never a realmless short name.
+function addon:GetIdentityKey(name)
+  local player, realm = SplitNameRealm(name)
+  if not player then return nil end
+  local short = string.lower(player)
+  local realmKey = NormalizeRealm(realm)
+  if not realmKey or realmKey == LocalRealmKey() then return short end
+  return short .. "-" .. realmKey
 end
 
 -- Full key plus the short (realmless) key when it may stand in for this name.
@@ -241,7 +255,7 @@ function addon:RebuildGuildCache(force)
     for i = 1, n do
       local ok, fullName, rankName, rankIndex = pcall(GetGuildRosterInfo, i)
       if ok then
-        local key, short = NameKeys(fullName)
+        local key, short = NameKeys(self:SafeText(fullName))
         if key then
           StoreKeys(cache, key, short, true)
           rankIndex = tonumber(rankIndex)
@@ -381,6 +395,15 @@ function addon:IsManualRaidAssistName(name)
   return short and self._raidAssistManualSet[short] and true or false
 end
 
+-- Short Latin keywords such as "RL" must be whole words: as substrings they
+-- also matched ordinary ranks ("Girls", "World") and promoted those members.
+local function RankMatchesKeyword(rankName, keyword)
+  if #keyword <= 3 and keyword:match("^%a+$") then
+    return rankName:lower():find("%f[%a]" .. keyword:lower() .. "%f[%A]") ~= nil
+  end
+  return rankName:find(keyword, 1, true) ~= nil or rankName:lower():find(keyword:lower(), 1, true) ~= nil
+end
+
 function addon:IsGuildOfficerName(name)
   local key = GGNameKey(name)
   if not key then return false end
@@ -400,13 +423,11 @@ function addon:IsGuildOfficerName(name)
 
   local rankName = CacheLookup(self._guildRankNameCache, name)
   if type(rankName) == "string" and rankName ~= "" then
-    local lowered = string.lower(rankName)
     local keywords = self.db and self.db.raid_assist_officer_keywords or ""
     for raw in string.gmatch(keywords, "[^,;\n\r]+") do
       local kw = string.gsub(raw or "", "^%s+", "")
       kw = string.gsub(kw, "%s+$", "")
-      local kwLower = string.lower(kw)
-      if kw ~= "" and (string.find(rankName, kw, 1, true) or string.find(lowered, kwLower, 1, true)) then return true end
+      if kw ~= "" and RankMatchesKeyword(rankName, kw) then return true end
     end
   end
   return false

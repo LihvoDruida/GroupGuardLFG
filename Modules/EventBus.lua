@@ -71,6 +71,29 @@ SafeRegisterEvent("LFG_LIST_CENSORED_ACTIVE_ENTRY_UPDATE")
 SafeRegisterEvent("LFG_LIST_REVEALED_CENSORED_ACTIVE_ENTRY")
 
 
+-- Startup steps used to run as one unbroken chain: a Lua error in any of them
+-- (most often the settings pages, which touch the most Blizzard UI) silently
+-- killed every step after it, so buttons, LFG hooks and the applicant column
+-- simply never appeared. Each step is isolated now, and so is every step of the
+-- recurring LFG refresh below.
+local function SafeInit(label, method, ...)
+  if type(addon[method]) ~= "function" then return true end
+  local ok, err = pcall(addon[method], addon, ...)
+  if not ok then
+    addon._initFailures = addon._initFailures or {}
+    addon._initFailures[label] = tostring(err)
+    if addon.debug then
+      print(addon.printPrefix, "init failed:", label, tostring(err))
+    end
+  elseif addon._initFailures then
+    -- A later success means the step recovered; /gg debug must not report it.
+    addon._initFailures[label] = nil
+  end
+  return ok
+end
+
+addon.SafeInitStep = SafeInit
+
 -- Group state evaluation / event scheduler
 --------------------------------------------------
 
@@ -121,6 +144,8 @@ local function EvaluateGroupState()
   end
 end
 
+addon.EvaluateGroupState = EvaluateGroupState
+
 function addon:RequestGroupRefresh(delay)
   if not self.db then return end
   delay = tonumber(delay) or tonumber(self.db.scan_debounce) or 0.05
@@ -130,8 +155,9 @@ function addon:RequestGroupRefresh(delay)
   local function run()
     addon._groupRefreshPending = false
     if not addon.db then return end
-    EvaluateGroupState()
-    if addon.ScanGroupOffenders then addon:ScanGroupOffenders() end
+    -- Етап 1: сповіщення; етап 2: список для дій; етап 3: мітки на фреймах.
+    SafeInit("group_state", "EvaluateGroupState")
+    SafeInit("group_offenders", "ScanGroupOffenders")
     if addon.ScheduleFrameMarkerUpdate then addon:ScheduleFrameMarkerUpdate(0.05) end
   end
 
@@ -179,29 +205,41 @@ function addon:RequestLFGRefresh(delay, scanApplicants, refreshResults)
       return
     end
 
+    -- Take the request first: a failing step must not leave stale flags that
+    -- turn every later light refresh into a full one.
+    local scan, refresh = addon._lfgRefreshApplicants, addon._lfgRefreshResults
+    addon._lfgRefreshApplicants, addon._lfgRefreshResults = false, false
     local applicantUI = not addon.SupportsLFGApplicantUI or addon:SupportsLFGApplicantUI()
-    if applicantUI and addon.LFG_CreateButton then addon:LFG_CreateButton() end
-    if applicantUI and addon.LFG_HookViewer then addon:LFG_HookViewer() end
-    if addon.LFG_HookSearchPanel then addon:LFG_HookSearchPanel() end
-    if addon.LFGFilters_HookFrames then addon:LFGFilters_HookFrames() end
-    if addon.InitPGFIntegration then addon:InitPGFIntegration() end
-    if addon.LFG_InitEnhancements then addon:LFG_InitEnhancements() end
-    if addon.LFG_InitRealmInsights then addon:LFG_InitRealmInsights() end
-    if applicantUI and addon.LFG_InitApplicantEnhancements then addon:LFG_InitApplicantEnhancements() end
 
-    if applicantUI and addon._lfgRefreshApplicants and addon.LFG_ScanApplicants then addon:LFG_ScanApplicants() end
-    if applicantUI and addon.LFG_UpdateButton then addon:LFG_UpdateButton() end
-    if applicantUI and addon.LFG_DebouncedHighlight then addon:LFG_DebouncedHighlight(nil) end
-    local needsPresentation = addon.LFGFilters_NeedsPresentation and addon:LFGFilters_NeedsPresentation()
-    local forever = addon.IsForeverClient and addon:IsForeverClient()
-    if addon._lfgRefreshResults and (needsPresentation or forever) and addon.LFGFilters_RefreshCurrentResults then
-      addon:LFGFilters_RefreshCurrentResults()
+    -- Етап 1: приєднатися до вікон, які Blizzard завантажує на вимогу.
+    if applicantUI then
+      SafeInit("lfg_button", "LFG_CreateButton")
+      SafeInit("lfg_viewer", "LFG_HookViewer")
     end
-    if addon._lfgRefreshResults and addon.LFG_DebouncedHighlightResults then addon:LFG_DebouncedHighlightResults(nil) end
-    if applicantUI and addon.LFG_RefreshApplicantChips then addon:LFG_RefreshApplicantChips() end
+    SafeInit("lfg_search_panel", "LFG_HookSearchPanel")
+    SafeInit("lfg_filter_frames", "LFGFilters_HookFrames")
+    SafeInit("pgf", "InitPGFIntegration")
+    SafeInit("lfg_enhancements", "LFG_InitEnhancements")
+    SafeInit("realm_insights", "LFG_InitRealmInsights")
+    if applicantUI then SafeInit("applicant_enhancements", "LFG_InitApplicantEnhancements") end
 
-    addon._lfgRefreshApplicants = false
-    addon._lfgRefreshResults = false
+    -- Етап 2: заявки — оцінка правил, кнопка, підсвітка.
+    if applicantUI then
+      if scan then SafeInit("applicant_scan", "LFG_ScanApplicants") end
+      SafeInit("lfg_button_update", "LFG_UpdateButton")
+      SafeInit("applicant_highlight", "LFG_DebouncedHighlight", nil)
+    end
+
+    -- Етап 3: результати пошуку.
+    if refresh then
+      local needsPresentation = addon.LFGFilters_NeedsPresentation and addon:LFGFilters_NeedsPresentation()
+      local forever = addon.IsForeverClient and addon:IsForeverClient()
+      if needsPresentation or forever then SafeInit("lfg_results", "LFGFilters_RefreshCurrentResults") end
+      SafeInit("search_highlight", "LFG_DebouncedHighlightResults", nil)
+    end
+
+    -- Етап 4: GG-колонка — після того, як рядки отримали актуальні дані.
+    if applicantUI then SafeInit("applicant_chips", "LFG_RefreshApplicantChips") end
   end
 
   self._lfgRefreshPending = true
@@ -245,25 +283,6 @@ function addon:ApplySettingsState(reason)
   if self.RequestLFGRefresh then self:RequestLFGRefresh(nil, true, true) end
   if self.ScheduleRaidAssist then self:ScheduleRaidAssist(0, reason or "settings") end
 end
-
--- Startup steps used to run as one unbroken chain: a Lua error in any of them
--- (most often the settings pages, which touch the most Blizzard UI) silently
--- killed every step after it, so buttons, LFG hooks and the applicant column
--- simply never appeared. Each step is isolated now.
-local function SafeInit(label, method, ...)
-  if type(addon[method]) ~= "function" then return true end
-  local ok, err = pcall(addon[method], addon, ...)
-  if not ok then
-    addon._initFailures = addon._initFailures or {}
-    addon._initFailures[label] = tostring(err)
-    if addon.debug then
-      print(addon.printPrefix, "init failed:", label, tostring(err))
-    end
-  end
-  return ok
-end
-
-addon.SafeInitStep = SafeInit
 
 local function OnEvent(self, event, arg1, ...)
   if event == "ADDON_LOADED" then
@@ -353,6 +372,9 @@ local function OnEvent(self, event, arg1, ...)
       CleanupRuntimeState()
       addon._alertedNames = {}
       addon._needsRecheck = false
+      -- A queue from the previous group must not act on the next one.
+      addon._kickQueue = nil
+      addon._kickQueueNeedsClick = false
     end
     wasInGroup = inGroup
     if addon.LFG_ClearApplicantCaches then addon:LFG_ClearApplicantCaches() else addon._lfgFlagCache = {} end
@@ -475,7 +497,7 @@ local function OnEvent(self, event, arg1, ...)
       or event == "LFG_LIST_REVEALED_CENSORED_ACTIVE_ENTRY" then
     if addon.LFG_API_ClearCaches then addon:LFG_API_ClearCaches("activity") end
     if addon.LFG_ClearApplicantCaches then addon:LFG_ClearApplicantCaches() end
-    if event == "LFG_LIST_CENSORED_ACTIVE_ENTRY_UPDATE" and arg1 == true then
+    if event == "LFG_LIST_CENSORED_ACTIVE_ENTRY_UPDATE" and addon:SafeBool(arg1) then
       if addon.NotifyCensoredActiveEntry then addon:NotifyCensoredActiveEntry() end
     elseif addon.ClearCensoredEntryNotice then
       addon:ClearCensoredEntryNotice()

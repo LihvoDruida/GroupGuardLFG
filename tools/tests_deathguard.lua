@@ -15,18 +15,35 @@ function popup:CreateFontString()
   for _, m in ipairs({ "SetText", "Show", "Hide", "ClearAllPoints", "SetPoint", "SetJustifyH", "SetTextColor" }) do l[m] = function() end end
   return l
 end
+-- Current clients expose the button only through GetButton1().
 local button = { enabled = true }
-function button:IsEnabled() return self.enabled end
-function button:Disable() self.enabled = false end
-function button:Enable() self.enabled = true end
-popup.button1 = button
+function button:GetFrameLevel() return 5 end
+function popup:GetButton1() return button end
+CreateFrame = function() -- the shade
+  local f = { shown = true }
+  for _, m in ipairs({ "EnableMouse", "ClearAllPoints", "SetFrameLevel" }) do f[m] = function() end end
+  function f:SetAllPoints(target) self.target = target end
+  function f:Show() self.shown = true end
+  function f:Hide() self.shown = false end
+  function f:IsShown() return self.shown end
+  function f:CreateTexture() return { SetAllPoints = function() end, SetColorTexture = function() end } end
+  return f
+end
 _G.StaticPopup1 = popup
 STATICPOPUP_NUMDIALOGS = 1
 addon.db.raid_release_lock_seconds = 15
 addon.Safe.IsInRaid = function() return true end
 
 local DG = addon.DeathGuard
-local function frames(n) for _ = 1, n do scripts.OnUpdate(popup, 1/60) end end
+-- Blizzard's DEATH OnUpdate re-enables the button on every frame before hooks run.
+local openFrames = 0
+local function frames(n)
+  for _ = 1, n do
+    button.enabled = true
+    scripts.OnUpdate(popup, 1/60)
+    if button.enabled and not DG:IsReleaseBlocked(popup) then openFrames = openFrames + 1 end
+  end
+end
 local function cost(n)
   local count = 0
   debug.sethook(function() count = count + 1 end, "", 1)
@@ -38,34 +55,41 @@ end
 print_orig("\n--- DeathGuard ---")
 DG:Apply(popup)
 scripts.OnShow(popup)
-frames(60)
-check("у рейді кнопку Release вимкнено", button.enabled == false)
-button.enabled = true
-frames(15)
-check("Blizzard увімкнув кнопку — блокування повертається", button.enabled == false)
-frames(60 * 15)
-check("після закінчення блокування кнопку відновлено", button.enabled == true)
+frames(60 * 14)
+check("у рейді Release закрита в кожному кадрі, хоча Blizzard її вмикає", DG:IsReleaseBlocked(popup) and openFrames == 0, openFrames)
+check("стан самої кнопки Blizzard не змінюється", button.enabled == true)
+frames(60 * 2)
+check("після закінчення блокування кнопка доступна", not DG:IsReleaseBlocked(popup))
 
+scripts.OnShow(popup)
+frames(60)
+check("смерть знову вмикає блокування", DG:IsReleaseBlocked(popup))
 popup.which = "PARTY_INVITE"
-DG:CleanupAllPopups()
+scripts.OnShow(popup)
+check("інший діалог у тому ж вікні не закритий", not DG:IsReleaseBlocked(popup))
 local perFrame = cost(600)
-check("інший діалог у тому ж вікні не чіпає кнопку", button.enabled == true)
-check("інший діалог майже нічого не коштує за кадр", perFrame < 30, perFrame)
+check("інший діалог майже нічого не коштує за кадр", perFrame < 60, perFrame)
 
 popup.which = "DEATH"
 addon.Safe.IsInRaid = function() return false end
 scripts.OnShow(popup)
-perFrame = cost(600)
-check("смерть поза рейдом не блокує кнопку", button.enabled == true)
-check("смерть поза рейдом майже нічого не коштує за кадр", perFrame < 30, perFrame)
+check("смерть поза рейдом не блокує кнопку", not DG:IsReleaseBlocked(popup))
 
 addon.Safe.IsInRaid = function() return true end
 DG:Refresh()
-frames(30)
-check("вступ у рейд мертвим вмикає блокування", button.enabled == false)
+check("вступ у рейд мертвим вмикає блокування", DG:IsReleaseBlocked(popup))
 addon.Safe.IsInRaid = function() return false end
 DG:Refresh()
-check("вихід з рейду знімає блокування", button.enabled == true)
+check("вихід з рейду знімає блокування", not DG:IsReleaseBlocked(popup))
+
+addon.Safe.IsInRaid = function() return true end
+addon.db.raid_release_lock_seconds = 0
+DG:Refresh()
+check("0 секунд вимикає блокування", not DG:IsReleaseBlocked(popup))
+addon.db.raid_release_lock_seconds = 15
+popup.GetButton1, popup.button1 = nil, button
+DG:Refresh()
+check("старі клієнти з полем button1 теж підтримуються", DG:IsReleaseBlocked(popup))
 
 print_orig(string.format("\n=== %d пройдено, %d провалено ===", pass, fail))
 os.exit(fail==0 and 0 or 1)

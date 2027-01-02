@@ -68,12 +68,12 @@ local function SafeNumber(frame, method, fallback)
   local value = SafeCall(frame, method)
   if addon and addon.Safe and addon.Safe.Number then value = addon.Safe.Number(value, nil) else value = tonumber(value) end
   if value then return value end
-  return fallback or 0
+  return fallback
 end
 
 local function GetButtonText(button)
   if not button then return nil end
-  local text = SafeCall(button, "GetText")
+  local text = addon:SafeText(SafeCall(button, "GetText"))
   if type(text) == "string" and text ~= "" then return text end
 
   local okLabel, fontString = pcall(function() return button.Text or button.text or button.label end)
@@ -81,7 +81,8 @@ local function GetButtonText(button)
     local getText = addon and addon.Safe and addon.Safe.ObjectMethod and addon.Safe.ObjectMethod(fontString, "GetText")
     local ok, value = false, nil
     if getText then ok, value = pcall(getText, fontString) end
-    if ok and type(value) == "string" and value ~= "" then return value end
+    value = ok and addon:SafeText(value) or nil
+    if value and value ~= "" then return value end
   end
 
   return nil
@@ -122,7 +123,8 @@ local function CollectLeaveButtons(parent, results, depth)
   if depth > 6 then return results end
 
   local count = SafeCall(parent, "GetNumChildren")
-  if not count or count <= 0 then return results end
+  count = addon:SafeNumber(count, 0)
+  if count <= 0 then return results end
 
   local children = { pcall(getChildren, parent) }
   if not children[1] then return results end

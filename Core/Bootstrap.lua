@@ -386,18 +386,18 @@ addon.L10N = {
     CMD_NOT_LOADED = "not loaded",
     CMD_NIL = "nil",
     CMD_VERSION = "Version: %s - %s",
-    CMD_IS_IN_INSTANCE = "Інстанс: %s %s",
-    CMD_GET_INSTANCE_INFO = "Дані інстансу: %s %s",
-    CMD_DB_RESTRICTED = "Обмеження: BG вимкнено %s / арена вимкнено %s",
-    CMD_DB_BEHAVIOR = "Поведінка: party %s / raid %s / авто-вихід %s / авто-відхилення %s",
-    CMD_SOCIAL_STATE = "Соціальне: ігнор друзів %s / ігнор гільдії %s / позначати друзів %s / позначати гільдію %s",
-    CMD_RAID_ASSIST_STATE = "Raid Assist: увімкнено %s / офіцери %s / ранги %s",
+    CMD_IS_IN_INSTANCE = "Instance: %s %s",
+    CMD_GET_INSTANCE_INFO = "Instance info: %s %s",
+    CMD_DB_RESTRICTED = "Restrictions: BG disabled %s / arena disabled %s",
+    CMD_DB_BEHAVIOR = "Behavior: party %s / raid %s / auto-leave %s / auto-decline %s",
+    CMD_SOCIAL_STATE = "Social: ignore friends %s / ignore guild %s / mark friends %s / mark guild %s",
+    CMD_RAID_ASSIST_STATE = "Raid Assist: enabled %s / officers %s / ranks %s",
     CMD_GROUP_OFFENDERS = "Marked in group: %d / can remove: %s",
     CMD_LOCKOUT_ACTIVE = "Instance lockout: %s",
-    CMD_RESTRICTED_NOW = "Обмежена зона: %s",
-    CMD_DISABLED_NOW = "Аддон тут на паузі: %s",
+    CMD_RESTRICTED_NOW = "Restricted zone: %s",
+    CMD_DISABLED_NOW = "Addon paused here: %s",
     CMD_LFG_FRAME_STATE = "%s: %s",
-    CMD_BUTTON_COUNT = "%s рядків: %s",
+    CMD_BUTTON_COUNT = "%s rows: %s",
     CMD_APPLICANTS_COUNT = "Applicants: %d",
     CMD_FIRST_APPLICANT = "First application: %s members: %s",
     PUG_PRINT_ROW = "%d. %s • %s • %s • iLvl %s • %s",
@@ -680,13 +680,26 @@ function addon:SetUILanguage(lang)
   end
 end
 
+-- Етап 1: доповнити профіль значеннями за замовчуванням і полагодити типи.
+-- Рядок замість числа у SavedVariables (ручне редагування, старий профіль)
+-- раніше кидав помилку порівняння в EnsureDB, і аддон не запускався зовсім.
 local function CopyDefaults(src, dst)
   if type(dst) ~= "table" then dst = {} end
   for k, v in pairs(src) do
+    local current = dst[k]
     if type(v) == "table" then
-      dst[k] = CopyDefaults(v, dst[k])
-    elseif dst[k] == nil then
+      dst[k] = CopyDefaults(v, current)
+    elseif current == nil then
       dst[k] = v
+    elseif type(current) ~= type(v) then
+      -- Зберегти вибір користувача, якщо його можна перетворити без втрат.
+      if type(v) == "number" then
+        dst[k] = tonumber(current) or v
+      elseif type(v) == "string" and type(current) == "number" then
+        dst[k] = tostring(current)
+      else
+        dst[k] = v
+      end
     end
   end
   return dst
@@ -695,6 +708,7 @@ end
 function addon:EnsureDB()
   _G.GroupGuardLFGDB = CopyDefaults(self.DEFAULTS, _G.GroupGuardLFGDB)
   self.db = _G.GroupGuardLFGDB
+  -- Етап 2: міграції старих значень і межі діапазонів.
   if self.db.ui_language == nil then self.db.ui_language = "auto" end
   if self.db.startup_silent_seconds == nil then self.db.startup_silent_seconds = 3.0 end
   if self.db.suppress_action_spam == nil then self.db.suppress_action_spam = true end
@@ -757,6 +771,7 @@ function addon:EnsureDB()
   if self.db.applicant_context_progress == nil then self.db.applicant_context_progress = true end
   if self.db.applicant_auto_refresh_done == nil then self.db.applicant_auto_refresh_done = true end
   if self.db.lfg_button_text == "Decline LFG applications (%d)" or self.db.lfg_button_text == "Відхилити позначені (%d)" or self.db.lfg_button_text == "Відхилити LFG-заявки (%d)" then self.db.lfg_button_text = self:DefaultLFGButtonText() end
+  -- Етап 3: перебудувати похідні кеші вже з коректного профілю.
   self:RebuildCaches()
 end
 
