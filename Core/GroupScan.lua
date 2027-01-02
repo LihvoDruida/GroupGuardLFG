@@ -28,9 +28,9 @@ function addon:ShouldShowAlertsNow()
   return true
 end
 
+-- Returns true only when this player is reported for the first time.
 function addon:NotifyGroupDetected(name, guild)
-  if self:IsDisabledNow() then return end
-  if self._alertActive then return end
+  if self:IsDisabledNow() then return false end
 
   self._alertedNames = self._alertedNames or {}
   local key = name or ""
@@ -40,13 +40,13 @@ function addon:NotifyGroupDetected(name, guild)
   -- forever after ReloadUI if the offender is still present.
   if self.ShouldSuppressAlerts and self:ShouldSuppressAlerts("group_detected") then
     self._suppressedGroupAlert = { name = name, guild = guild, at = GetTime and GetTime() or 0 }
-    return
+    return false
   end
 
   -- If we already alerted for this name, restore active state without repeating sound/banner.
   if self._alertedNames[key] then
     self._alertActive = true
-    return
+    return false
   end
 
   self._alertedNames[key] = true
@@ -54,6 +54,7 @@ function addon:NotifyGroupDetected(name, guild)
   self:PlayAlertSound()
   self:FlashScreen()
   self:ShowBanner(name or self:Tr("DETECTED_MATCH"), guild or "", false, "DETECTED", self:Tr("DEFAULT_DETAIL"))
+  return true
 end
 
 function addon:CheckGroup()
@@ -80,7 +81,10 @@ function addon:CheckGroup()
   local num = math.max(0, math.min(inRaid and count or (count - 1), inRaid and 40 or 4))
   local sawNil = false
 
-  -- Етап 3: перший збіг за іменем або гільдією завершує перевірку.
+  -- Етап 3: перший збіг, про який ще не повідомляли, завершує перевірку. Уже
+  -- відомий порушник не повинен приховувати нового.
+  local alerted = self._alertedNames or {}
+  local knownName, knownField, knownGuild
   for i = 1, num do
     local unit = unitPrefix .. i
     local Safe = self.Safe
@@ -103,10 +107,12 @@ function addon:CheckGroup()
       local ignoreSocial = self:ShouldIgnoreFilteredUnit(unit, fullName or name, guild_name)
       if not ignoreSocial and not self:IsExemptUnit(name, realmForExempt, guild_name) then
         if self.db.scan_group_names and self:IsFlaggedText(name) then
-          return true, name, "name", nil
+          if not alerted[name] then return true, name, "name", nil end
+          knownName, knownField, knownGuild = knownName or name, knownField or "name", knownGuild
         end
         if self.db.scan_group_guilds and guild_name and self:IsFlaggedText(guild_name) then
-          return true, name, "guild", guild_name
+          if not alerted[name] then return true, name, "guild", guild_name end
+          if not knownName then knownName, knownField, knownGuild = name, "guild", guild_name end
         end
       end
     end
@@ -117,5 +123,6 @@ function addon:CheckGroup()
     self._needsRecheck = true
   end
 
+  if knownName then return true, knownName, knownField, knownGuild end
   return false
 end

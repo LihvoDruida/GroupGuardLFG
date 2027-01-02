@@ -100,6 +100,7 @@ addon.SafeInitStep = SafeInit
 local function CleanupRuntimeState()
   if addon.ClearFrameMarkers then addon:ClearFrameMarkers() end
   if addon and addon.ClearAlert then addon:ClearAlert() end
+  if addon.HideLeavePrompt then addon:HideLeavePrompt() end
   if addon.kickButton then addon.kickButton:Hide() end
   if addon.leaveButton then addon.leaveButton:Hide() end
   if addon.LayoutBannerActionButtons then addon:LayoutBannerActionButtons() end
@@ -132,16 +133,68 @@ local function EvaluateGroupState()
   end
 
   if detected then
-    if not addon._alertActive then
-      addon:NotifyGroupDetected(name, guild)
-      if addon.db and addon.db.auto_leave and not (addon.ShouldSuppressAlerts and addon:ShouldSuppressAlerts("auto_leave")) then
-        addon:ConfirmAndLeave()
-      end
-    end
-  elseif addon._alertActive and not addon._needsRecheck then
+    addon:HandleGroupDetected(name, guild)
+  elseif not addon._needsRecheck then
     addon._alertActive = false
     addon._placeholderShown = false
+    -- The player who caused the question is gone; do not let a late click leave
+    -- a clean group.
+    if addon._leavePromptAuto then addon:HideLeavePrompt() end
   end
+end
+
+-- Auto-leave asks once per newly reported player. Zoning into a dungeon resets
+-- the alert state, and the question used to come back (or the group was left)
+-- on every loading screen although the player had already declined.
+function addon:HandleGroupDetected(name, guild)
+  local isNew = self:NotifyGroupDetected(name, guild)
+  if not (self.db and self.db.auto_leave) then return end
+  if self.ShouldSuppressAlerts and self:ShouldSuppressAlerts("auto_leave") then return end
+  if isNew or (self._leavePromptAuto and not self:IsLeavePromptVisible()) then self:ConfirmAndLeave(true) end
+end
+
+local function IsLFGWindowVisible()
+  local isVisible = addon:SafeObjectMethod(addon:GetLFGRootFrame(), "IsVisible")
+  if not isVisible then return false end
+  local ok, visible = pcall(isVisible, addon:GetLFGRootFrame())
+  return ok and addon:SafeBool(visible)
+end
+
+-- Fights, encounters and keys: put everything away that would be stale or in
+-- the way. Requests made meanwhile only set the dirty flags below.
+local function SuspendForBusy()
+  SafeInit("markers_clear", "ClearFrameMarkers")
+  SafeInit("banner_suspend", "SuspendBannerForCombat")
+  if addon._leavePromptAuto then addon:HideLeavePrompt(true) end
+end
+
+-- One catch-up pass when it is really over. Combat end and the restriction
+-- event arrive separately and are coalesced by ScheduleResume.
+local function ResumeAfterBusy()
+  if not addon.db or addon:IsBusyNow() or addon:IsDisabledNow() then return end
+  -- Етап 1: відкладені сповіщення та дії, які чекають на гравця.
+  SafeInit("banner_flush", "FlushDeferredBanner")
+  SafeInit("kick_queue", "ProcessKickQueue")
+  if addon._raidAssistQueued then
+    addon._raidAssistQueued = false
+    SafeInit("raid_assist", "ScheduleRaidAssist", 0, "resume")
+  end
+  -- Етап 2: склад — лише якщо він змінювався, інакше достатньо повернути мітки.
+  if addon._groupDirty or addon._leavePromptAuto then
+    addon:RequestGroupRefresh(0)
+  else
+    SafeInit("markers_restore", "ScheduleFrameMarkerUpdate", 0.05)
+  end
+  -- Етап 3: LFG — пропущені оновлення та заявки власного оголошення.
+  local scan, results = addon._lfgDirtyApplicants, addon._lfgDirtyResults
+  addon._lfgDirtyApplicants, addon._lfgDirtyResults = false, false
+  local listing = addon.LFG_HasActiveListing and addon:LFG_HasActiveListing()
+  if scan or results or listing then addon:RequestLFGRefresh(nil, true, results) end
+  if addon.PugWindow and addon.PugWindow:IsShown() then SafeInit("pug_window", "RefreshPugWindow") end
+end
+
+local function ScheduleResume()
+  addon:RunDebounced("resume_after_busy", 0.1, ResumeAfterBusy)
 end
 
 addon.EvaluateGroupState = EvaluateGroupState
@@ -155,6 +208,11 @@ function addon:RequestGroupRefresh(delay)
   local function run()
     addon._groupRefreshPending = false
     if not addon.db then return end
+    if addon:IsBusyNow() and SafeInGroupOrRaid() then
+      addon._groupDirty = true
+      return
+    end
+    addon._groupDirty = false
     -- Етап 1: сповіщення; етап 2: список для дій; етап 3: мітки на фреймах.
     SafeInit("group_state", "EvaluateGroupState")
     SafeInit("group_offenders", "ScanGroupOffenders")
@@ -209,6 +267,12 @@ function addon:RequestLFGRefresh(delay, scanApplicants, refreshResults)
     -- turn every later light refresh into a full one.
     local scan, refresh = addon._lfgRefreshApplicants, addon._lfgRefreshResults
     addon._lfgRefreshApplicants, addon._lfgRefreshResults = false, false
+    -- Nobody is looking at the group finder in the middle of a fight.
+    if addon:IsBusyNow() and not IsLFGWindowVisible() then
+      addon._lfgDirtyApplicants = addon._lfgDirtyApplicants or scan
+      addon._lfgDirtyResults = addon._lfgDirtyResults or refresh
+      return
+    end
     local applicantUI = not addon.SupportsLFGApplicantUI or addon:SupportsLFGApplicantUI()
 
     -- Етап 1: приєднатися до вікон, які Blizzard завантажує на вимогу.
@@ -283,6 +347,21 @@ function addon:ApplySettingsState(reason)
   if self.ScheduleRaidAssist then self:ScheduleRaidAssist(0, reason or "settings") end
 end
 
+-- Identifies the current instance so that area changes inside it are ignored.
+local lastInstanceKey
+local function InstanceKey()
+  local kind, id = "none", 0
+  if type(IsInInstance) == "function" then
+    local ok, _, instanceType = pcall(IsInInstance)
+    kind = ok and addon:SafeText(instanceType) or "none"
+  end
+  if type(GetInstanceInfo) == "function" then
+    local ok, _, _, _, _, _, _, _, instanceID = pcall(GetInstanceInfo)
+    id = ok and addon:SafeNumber(instanceID, 0) or 0
+  end
+  return kind .. ":" .. id
+end
+
 local function OnEvent(self, event, arg1, ...)
   if event == "ADDON_LOADED" then
     if arg1 == addonName then
@@ -339,6 +418,12 @@ local function OnEvent(self, event, arg1, ...)
   end
 
   if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+    -- Areas also change while walking through one raid or dungeon. Restarting
+    -- everything there made the banner and the markers vanish and come back.
+    local key = InstanceKey()
+    local sameInstance = key == lastInstanceKey
+    lastInstanceKey = key
+    if event == "ZONE_CHANGED_NEW_AREA" and sameInstance then return end
     if addon.EnterInstanceLockout then addon:EnterInstanceLockout(1.5) end
     if addon.EnterStartupQuiet then addon:EnterStartupQuiet(addon.db and addon.db.startup_silent_seconds or 3.0, event) end
     addon:RebuildCaches()
@@ -378,12 +463,13 @@ local function OnEvent(self, event, arg1, ...)
       -- A queue from the previous group must not act on the next one.
       addon._kickQueue = nil
       addon._kickQueueNeedsClick = false
+      addon._raidAssistGranted, addon._raidAssistAttempts, addon._raidAssistLastPromoted = nil, nil, nil
+      addon._raidAssistQueued = false
     end
     wasInGroup = inGroup
-    if addon.LFG_ClearApplicantCaches then addon:LFG_ClearApplicantCaches() else addon._lfgFlagCache = {} end
-    if addon.LFG_ClearSearchCaches then addon:LFG_ClearSearchCaches() end
+    -- LFG verdicts depend on listings and friends, not on our own roster.
     addon:RequestGroupRefresh()
-    addon:RequestLFGRefresh(nil, true, true)
+    addon:RequestLFGRefresh(nil, true, false)
     if addon.PugWindow and addon.PugWindow:IsShown() and addon.RefreshPugWindow then addon:RefreshPugWindow() end
     if addon.ScheduleRaidAssist then addon:ScheduleRaidAssist(0.03, event) end
 
@@ -396,32 +482,17 @@ local function OnEvent(self, event, arg1, ...)
     -- dispatched, so re-evaluate on the next frame. Deferred work re-checks the
     -- restriction itself and simply stays queued while one is still active.
     local function afterRestrictionChange()
-      local Safe = addon.Safe
-      if Safe and Safe.ActiveActionRestriction and Safe.ActiveActionRestriction() then return end
-      if addon.ProcessKickQueue then addon:ProcessKickQueue() end
-      if addon._raidAssistQueued and addon.ScheduleRaidAssist then
-        addon._raidAssistQueued = false
-        addon:ScheduleRaidAssist(0, "restriction_end")
-      end
-      if addon.LFG_ScanApplicants then addon:LFG_ScanApplicants() end
+      if addon:IsBusyNow() then SuspendForBusy() else ScheduleResume() end
     end
     if C_Timer and C_Timer.After then C_Timer.After(0.1, afterRestrictionChange) else afterRestrictionChange() end
 
   elseif event == "PLAYER_REGEN_DISABLED" then
-    if addon.ClearFrameMarkers then addon:ClearFrameMarkers() end
-    if addon.SuspendBannerForCombat then addon:SuspendBannerForCombat() end
+    SuspendForBusy()
 
   elseif event == "PLAYER_REGEN_ENABLED" then
-    if addon.FlushDeferredBanner then addon:FlushDeferredBanner() end
-    if addon.ProcessKickQueue then addon:ProcessKickQueue() end
-    if addon._raidAssistQueued and addon.ScheduleRaidAssist then
-      addon._raidAssistQueued = false
-      addon:ScheduleRaidAssist(0, "combat_end")
-    end
-    addon:RequestGroupRefresh(0)
-    if addon.ScheduleFrameMarkerUpdate then addon:ScheduleFrameMarkerUpdate(0.06) end
-    addon:RequestLFGRefresh(nil, true, true)
-    if addon.PugWindow and addon.PugWindow:IsShown() and addon.RefreshPugWindow then addon:RefreshPugWindow() end
+    -- Also fires when the player dies during an encounter that still runs;
+    -- ResumeAfterBusy checks that itself.
+    ScheduleResume()
 
   elseif event == "LFG_LIST_APPLICANT_LIST_UPDATED"
       or event == "LFG_LIST_APPLICANT_UPDATED"

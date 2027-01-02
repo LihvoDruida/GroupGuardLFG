@@ -249,7 +249,8 @@ end
 function addon:UpdateFrameMarkers()
   -- Етап 1: без збігів (звичайний стан) фрейми Blizzard не переглядаються.
   local offenders = self._groupOffenders or {}
-  if not (self.db and self.db.frame_markers_enabled) or next(offenders) == nil or ShouldSuppressFrameMarkers() then
+  if not (self.db and self.db.frame_markers_enabled) or next(offenders) == nil
+      or ShouldSuppressFrameMarkers() or self:IsBusyNow() then
     self:ClearFrameMarkers()
     return
   end

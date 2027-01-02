@@ -6,6 +6,7 @@ local C_Timer = C_Timer
 local retryCount = 0
 local MAX_RETRIES = 10
 local refreshScheduled = false
+local refreshAfterCombat = false
 
 local function IsEnabled()
   if addon and addon.EnsureDB and not addon.db then addon:EnsureDB() end
@@ -432,6 +433,9 @@ local function ScheduleRefresh(delay)
   refreshScheduled = true
   local function run()
     refreshScheduled = false
+    -- Blizzard updates this panel constantly during a fight. Our buttons do not
+    -- change then, so lay them out once afterwards.
+    if addon.Safe.InCombatLockdown() then refreshAfterCombat = true; return end
     if addon.RefreshRaidManagerPugButton then addon:RefreshRaidManagerPugButton() end
   end
   if not C_Timer or not C_Timer.After then
@@ -446,8 +450,13 @@ eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:RegisterEvent("ADDON_LOADED")
+eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 eventFrame:SetScript("OnEvent", function(_, event, loadedName)
   if event == "ADDON_LOADED" and loadedName ~= "Blizzard_CompactRaidFrames" and loadedName ~= addonName then return end
+  if event == "PLAYER_REGEN_ENABLED" then
+    if refreshAfterCombat then refreshAfterCombat = false; ScheduleRefresh(0.05) end
+    return
+  end
   ScheduleRefresh(0.05)
   if not IsRaidManagerAvailable() and retryCount < MAX_RETRIES then
     retryCount = retryCount + 1
