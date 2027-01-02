@@ -208,6 +208,7 @@ local function QueueKicks(targets)
   end
   addon._kickQueue = queue
   addon._kickQueueNeedsClick = true
+  addon._kickQueueAnnounced = false
 end
 
 function addon:KickNamesSequential(targets, delayStep)
@@ -310,10 +311,22 @@ function addon:ProcessKickQueue()
   local Safe = addon and addon.Safe
   if Safe and Safe.UnitAffectingCombat and Safe.UnitAffectingCombat("player") then return end
   if Safe and Safe.ActiveActionRestriction and Safe.ActiveActionRestriction() then return end
+
+  -- Players who left during the fight need no removal any more.
+  local waiting = {}
+  for _, target in ipairs(self._kickQueue) do
+    if IsTargetInGroup(target) then waiting[#waiting + 1] = target end
+  end
+  if #waiting == 0 then
+    self._kickQueue = nil
+    self._kickQueueNeedsClick = false
+    return
+  end
+  self._kickQueue = waiting
   self._kickQueueNeedsClick = true
-  local now = GetTime and GetTime() or 0
-  if (self._lastKickQueueNoticeAt or 0) + 4 <= now then
-    self._lastKickQueueNoticeAt = now
+  -- Remind once per queue, not after every pull of the evening.
+  if not self._kickQueueAnnounced then
+    self._kickQueueAnnounced = true
     print((addon.printPrefix or "GroupGuard LFG:"), addon:Tr("REMOVE_QUEUE_NEEDS_CLICK"))
   end
 end
@@ -489,6 +502,7 @@ function addon:ScanGroupOffenders()
   local offenderKeys = {}
   local offenderTargets = {}
   local socialKeys = {}
+  local resolved, unresolved = {}, 0
 
   -- Етап 2: оцінити кожного учасника, крім самого гравця (у рейді він теж raidN).
   for i = 1, num do
@@ -496,6 +510,7 @@ function addon:ScanGroupOffenders()
     local Safe = self.Safe
     local fullName, name, server
     if Safe and Safe.UnitFullName then fullName, name, server = Safe.UnitFullName(unit) end
+    if name then resolved[self:GetIdentityKey(fullName or name) or name] = true else unresolved = unresolved + 1 end
     if name and not (Safe.UnitIsUnit and Safe.UnitIsUnit(unit, "player")) then
       local guildName = nil
       if self.Safe and self.Safe.GuildName then
@@ -535,6 +550,19 @@ function addon:ScanGroupOffenders()
         if key then offenderKeys[key] = true end
         if target and target.key then offenderKeys[target.key] = true end
         if target and target.shortKey then offenderKeys[target.shortKey] = true end
+      end
+    end
+  end
+
+  -- While somebody's name is still loading, a marked player may be the one that
+  -- is missing. Keep the previous verdict instead of dropping it for a moment
+  -- and then reporting the same player again. Removal re-checks the roster.
+  if unresolved > 0 then
+    for displayName, target in pairs(self._groupOffenderTargets or {}) do
+      if not offenders[displayName] and not resolved[self:GetIdentityKey(displayName) or displayName] then
+        offenders[displayName], offenderTargets[displayName] = true, target
+        if target.key then offenderKeys[target.key] = true end
+        if target.shortKey then offenderKeys[target.shortKey] = true end
       end
     end
   end
@@ -602,6 +630,14 @@ function addon:ScheduleNeedsRecheck(maxAttempts, interval)
   self._needsRecheckTimer = C_Timer.NewTicker(interval, function(t)
     attempts = attempts + 1
 
+    -- Names can stay secret for a whole encounter; try again after it.
+    if addon:IsBusyNow() then
+      t:Cancel()
+      addon._needsRecheckTimer = nil
+      addon._groupDirty = true
+      return
+    end
+
     -- stop conditions
     if not addon._needsRecheck or addon:IsInRestrictedInstance() or not (SafeIsInGroup() or SafeIsInRaid()) then
       t:Cancel()
@@ -618,18 +654,7 @@ function addon:ScheduleNeedsRecheck(maxAttempts, interval)
       -- The banner's remove button needs the offender list, not just a name.
       addon:ScanGroupOffenders()
 
-      -- show/update alert consistently, unless startup/action suppression is active
-      if not (addon.ShouldSuppressAlerts and addon:ShouldSuppressAlerts("needs_recheck")) then
-        if addon._alertActive then
-          addon:UpdateBanner(name or addon:Tr("DETECTED_MATCH"), guild or "", false, "DETECTED", addon:Tr("DEFAULT_DETAIL"))
-        else
-          addon:NotifyGroupDetected(name, guild)
-        end
-
-        if addon.db and addon.db.auto_leave then
-          addon:ConfirmAndLeave()
-        end
-      end
+      addon:HandleGroupDetected(name, guild)
       return
     end
 

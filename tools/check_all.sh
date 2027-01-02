@@ -101,6 +101,10 @@ rm -f luac.out
   cd tools || exit 1
   "$LUA" tests_stability.lua
 ) || fail=1
+(
+  cd tools || exit 1
+  "$LUA" tests_instance.lua
+) || fail=1
 
 # tests_forever_browse.lua requires the actual XML and ScrollBox Lua sources.
 # The shared runner fetches the pinned, hash-verified files outside the addon,

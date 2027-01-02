@@ -188,6 +188,7 @@ function addon:ScanRaidPugs()
   if self.RebuildGuildCache then self:RebuildGuildCache(not self._guildCache) end
 
   local num = SafeGroupCount()
+  local unresolved = false
   total = num
 
   for i = 1, num do
@@ -239,6 +240,8 @@ function addon:ScanRaidPugs()
             online = online,
           }
         end
+      elseif not fullName then
+        unresolved = true
       end
     end
   end
@@ -250,7 +253,7 @@ function addon:ScanRaidPugs()
     return tostring(a.name or "") < tostring(b.name or "")
   end)
 
-  return result, { inRaid = true, total = total }
+  return result, { inRaid = true, total = total, unresolved = unresolved }
 end
 
 local function CreateHeaderText(parent, text, width, point, rel, relPoint, x, y)
@@ -483,7 +486,11 @@ end
 
 function addon:RefreshPugWindow()
   local f = self.PugWindow or self:CreatePugWindow()
+  -- Names, guilds and item levels can be unreadable during a fight. Keep the
+  -- last good list; the window refreshes itself when the fight is over.
+  if f.ggFilled and self:IsBusyNow() and SafeIsInRaid() then return end
   local pugs, meta = self:ScanRaidPugs()
+  f.ggFilled = true
   WipeRows(f.rows)
 
   if not meta or not meta.inRaid then
@@ -496,8 +503,9 @@ function addon:RefreshPugWindow()
   end
 
   f.count:SetText(self:Tr("PUG_COUNT_FMT", #pugs, meta.total or 0))
+  local refreshLater = meta.unresolved == true
 
-  if #pugs == 0 then
+  if #pugs == 0 and not refreshLater then
     f.empty:SetText(self:Tr("PUG_EMPTY"))
     f.empty:Show()
     f.child:SetWidth(PUG_COL.ROW_W)
@@ -509,9 +517,8 @@ function addon:RefreshPugWindow()
   f.child:SetWidth(PUG_COL.ROW_W)
   f.child:SetHeight(math.max(260, #pugs * 26))
 
-  local inspectPending = false
   for i, pug in ipairs(pugs) do
-    if pug.itemLevelPending then inspectPending = true end
+    if pug.itemLevelPending then refreshLater = true end
     local row = f.rows[i]
     if not row then
       row = CreateRow(f.child, i)
@@ -553,7 +560,7 @@ function addon:RefreshPugWindow()
   -- Inspects go out one at a time, 1.5 s apart. The refresh after INSPECT_READY
   -- comes sooner than that, so without this pass only the first player ever got
   -- an item level and the rest stayed on "…".
-  if inspectPending and C_Timer and C_Timer.After and self.RunDebounced then
+  if refreshLater and C_Timer and C_Timer.After and self.RunDebounced then
     self:RunDebounced("pug_inspect_next", 1.6, function()
       if addon.PugWindow and addon.PugWindow:IsShown() then addon:RefreshPugWindow() end
     end)

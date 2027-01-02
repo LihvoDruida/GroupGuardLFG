@@ -98,9 +98,13 @@ function addon:ShowBanner(primaryText, secondaryText, unusedOverlayText, kind, d
   if self.ShouldSuppressAlerts and kind ~= "TEST" and kind ~= "ACTION" and self:ShouldSuppressAlerts("banner") then return end
   if not (self.db and self.db.show_banner) then return end
   if not self.Banner then return end
-  local payload = { primary = primaryText, secondary = secondaryText, kind = kind, detail = detailText }
+  local payload = { primary = primaryText, secondary = secondaryText, kind = kind, detail = detailText,
+    at = GetTime and GetTime() or 0 }
   self._lastBannerPayload = payload
-  if self.Safe and self.Safe.InCombatLockdown() then
+  -- Етап 1: під час бою, сутички з босом чи ключа банер чекає. Відповідь на
+  -- власний клік гравця поза боєм показується одразу.
+  local userAction = kind == "TEST" or kind == "ACTION"
+  if (self.Safe and self.Safe.InCombatLockdown()) or (not userAction and self:IsBusyNow()) then
     self._deferredBanner = payload -- bounded: the latest notification wins
     return
   end
@@ -173,13 +177,21 @@ function addon:SuspendBannerForCombat()
   if self.Flash then self.Flash:Hide() end
 end
 
+local DEFERRED_BANNER_SECONDS = 60
+
 function addon:FlushDeferredBanner()
-  if self.Safe and self.Safe.InCombatLockdown() then return end
+  if self:IsBusyNow() then return end
   local payload = self._deferredBanner
   self._deferredBanner = nil
   if not payload then return end
+  -- "Removing…" described a click made before the fight, and an old report is no
+  -- longer news: showing either afterwards looks like an action nobody took.
+  local now = GetTime and GetTime() or 0
+  local isWarning = payload.kind == nil or payload.kind == "DETECTED"
+  if payload.kind == "ACTION" then return end
+  if not isWarning and now - (payload.at or now) > DEFERRED_BANNER_SECONDS then return end
   -- A member may have left while combat was active. Revalidate the warning.
-  if (payload.kind == nil or payload.kind == "DETECTED") and not self:CheckGroup() then return end
+  if isWarning and not self:CheckGroup() then return end
   self:ShowBanner(payload.primary, payload.secondary, false, payload.kind, payload.detail)
 end
 
@@ -307,7 +319,23 @@ function addon:GetLeaveConfirmText()
   return self:Tr("CONFIRM_LEAVE")
 end
 
-function addon:ConfirmAndLeave()
+local LEAVE_POPUP = "GROUP_GUARD_LFG_LEAVE"
+
+-- Withdraw a question that no longer applies. `keepPending` asks it again after
+-- the fight if the reason is still there.
+function addon:HideLeavePrompt(keepPending)
+  if self._leavePromptAuto and not keepPending then self._leavePromptAuto = false end
+  if type(StaticPopup_Hide) == "function" then pcall(StaticPopup_Hide, LEAVE_POPUP) end
+end
+
+function addon:IsLeavePromptVisible()
+  if type(StaticPopup_Visible) ~= "function" then return false end
+  local ok, which = pcall(StaticPopup_Visible, LEAVE_POPUP)
+  return ok and which ~= nil and which ~= false
+end
+
+-- automatic: started by the auto-leave option rather than by a click.
+function addon:ConfirmAndLeave(automatic)
   if self:IsDisabledNow() then return end
 
   local function leaveNow()
@@ -318,15 +346,25 @@ function addon:ConfirmAndLeave()
     end
   end
 
-  if self.db and self.db.confirm_leave then
-    StaticPopupDialogs["GROUP_GUARD_LFG_LEAVE"] = {
+  -- Leaving an instance group costs a deserter debuff or the whole run, so the
+  -- option never does it silently there, even with confirmation turned off.
+  local inInstance = false
+  if automatic and type(IsInInstance) == "function" then
+    local ok, inside = pcall(IsInInstance)
+    inInstance = ok and self:SafeBool(inside)
+  end
+  self._leavePromptAuto = automatic == true
+  if inInstance or (self.db and self.db.confirm_leave) then
+    StaticPopupDialogs[LEAVE_POPUP] = {
       text = self:GetLeaveConfirmText(),
       button1 = YES, button2 = NO,
       timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
-      OnAccept = leaveNow,
+      OnAccept = function() addon._leavePromptAuto = false; leaveNow() end,
+      OnCancel = function() addon._leavePromptAuto = false end,
     }
-    StaticPopup_Show("GROUP_GUARD_LFG_LEAVE")
+    StaticPopup_Show(LEAVE_POPUP)
   else
+    self._leavePromptAuto = false
     leaveNow()
   end
 end

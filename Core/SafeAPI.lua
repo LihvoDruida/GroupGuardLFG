@@ -168,7 +168,10 @@ function SafeNS.UnitFullName(unit)
       realm = addon:SafeText(r)
     end
   end
-  if not name or name == "" then return nil, nil, nil end
+  -- While a member is still loading the client answers with the placeholder
+  -- "Unknown". That is missing data, not a player: taken as a name it produced
+  -- a phantom PUG, a phantom rule match and a bogus assistant candidate.
+  if not name or name == "" or name == UNKNOWNOBJECT or name == UNKNOWN then return nil, nil, nil end
   if addon.NormalizePlayerNameForClient then
     name = addon:NormalizePlayerNameForClient(name) or name
   end
@@ -233,6 +236,28 @@ function SafeNS.ActiveActionRestriction()
     end
   end
   return nil
+end
+
+-- True while the player is fighting or inside an active encounter, key or PvP
+-- match. Dying in a raid ends combat lockdown although the encounter goes on,
+-- so lockdown alone is not enough. Used to hold back scans and notifications:
+-- names can be secret then, and nothing could be done about them anyway.
+-- "Map" is left out because it can last for a whole instance. Unlike the check
+-- above, an unanswered question means "not busy" here; otherwise a failing API
+-- would silence the addon for good.
+local BUSY_RESTRICTIONS = { "Combat", "Encounter", "ChallengeMode", "PvPMatch" }
+function addon:IsBusyNow()
+  if SafeNS.InCombatLockdown() or SafeNS.UnitAffectingCombat("player") then return true end
+  local api = type(C_RestrictedActions) == "table" and C_RestrictedActions.IsAddOnRestrictionActive
+  local types = type(Enum) == "table" and Enum.AddOnRestrictionType
+  if type(api) ~= "function" or type(types) ~= "table" then return false end
+  for _, key in ipairs(BUSY_RESTRICTIONS) do
+    if types[key] ~= nil then
+      local ok, active = pcall(api, types[key])
+      if ok and addon:SafeBool(active) then return true end
+    end
+  end
+  return false
 end
 
 function SafeNS.ActionRestrictionLabel(key)

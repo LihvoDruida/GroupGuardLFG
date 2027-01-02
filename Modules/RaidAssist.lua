@@ -38,6 +38,7 @@ end
 -- Roster events repeat faster than the server confirms a promotion. Without a
 -- pause every event re-sent the request and repeated the chat line.
 local PROMOTE_RETRY_SECONDS = 10
+local MAX_PROMOTE_ATTEMPTS = 3
 
 local function UnitIsAssistantOrLeader(unit)
   if not unit then return false end
@@ -86,22 +87,38 @@ function addon:ApplyRaidAssistNow(reason)
   local promoted = 0
   local promotedNames = {}
   self._raidAssistLastPromoted = self._raidAssistLastPromoted or {}
+  -- granted: members already seen as assistants in this raid. If one of them is
+  -- no longer an assistant, the leader took it away on purpose; promoting them
+  -- again on the next roster event undid that decision. The settings button
+  -- starts over.
+  if reason == "settings_button" then
+    self._raidAssistGranted, self._raidAssistAttempts, self._raidAssistLastPromoted = {}, {}, {}
+  end
+  local granted = self._raidAssistGranted or {}
+  local attempts = self._raidAssistAttempts or {}
+  self._raidAssistGranted, self._raidAssistAttempts = granted, attempts
+  local present, allResolved = {}, true
 
   local now = GetTime and GetTime() or 0
   for i = 1, num do
     local unit = "raid" .. i
     local fullName, name
     if Safe and Safe.UnitFullName then fullName, name = Safe.UnitFullName(unit) end
-    if name then
+    if name then present[addon:GetIdentityKey(fullName or name) or name] = true else allResolved = false end
+    if name and Safe.IsGroupAssistant(unit) then
+      granted[addon:GetIdentityKey(fullName or name) or name] = true
+    elseif name and not UnitIsAssistantOrLeader(unit) then
       local isPlayer = Safe and Safe.UnitIsUnit and Safe.UnitIsUnit(unit, "player") or false
-      if not isPlayer and not UnitIsAssistantOrLeader(unit) then
+      if not isPlayer then
         -- The realm-qualified name: guild members from connected realms are
         -- cached as Name-Realm only, and a bare name would also match a
         -- same-named local officer.
         local okGive, give = pcall(function() return self:ShouldGiveRaidAssist(fullName or name) end)
         local key = addon:GetIdentityKey(fullName or name) or name
         local last = self._raidAssistLastPromoted[key]
-        if okGive and give and not (last and now - last < PROMOTE_RETRY_SECONDS) then
+        if okGive and give and not granted[key] and (attempts[key] or 0) < MAX_PROMOTE_ATTEMPTS
+            and not (last and now - last < PROMOTE_RETRY_SECONDS) then
+          attempts[key] = (attempts[key] or 0) + 1
           local okPromote = PromoteAssistantCompat(fullName, name)
           if okPromote then
             promoted = promoted + 1
@@ -111,6 +128,12 @@ function addon:ApplyRaidAssistNow(reason)
         end
       end
     end
+  end
+
+  -- Somebody who left and comes back is a new case.
+  if allResolved then
+    for key in pairs(granted) do if not present[key] then granted[key] = nil end end
+    for key in pairs(attempts) do if not present[key] then attempts[key] = nil end end
   end
 
   if promoted > 0 and self.db and self.db.raid_assist_notify then

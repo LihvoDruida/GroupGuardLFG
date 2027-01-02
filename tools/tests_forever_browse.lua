@@ -191,7 +191,7 @@ LFGBrowseSearchEntryTooltip=CreateFrame("Frame",nil,UIParent)
 local addon={db={lfg_filters_enabled=true,lfg_filter_group_roles={TANK=true},lfg_filter_group_has_roles={},lfg_filter_player_classes={},lfg_filter_player_roles={},lfg_filter_social_priority=false},
  IsForeverClient=function() return true end,HasClientCapability=function() return true end,Tr=function(_,key) return key end,
  GetLFGSearchFrame=function() return native end,IsDisabledNow=function() return false end,SupportsLFGApplicantUI=function() return false end}
-for _,file in ipairs({"Core/SafeAPI.lua","Modules/ForeverTooltip.lua","Modules/ForeverBrowse.lua","Modules/LFGFilters.lua","Modules/EventBus.lua"}) do
+for _,file in ipairs({"Core/SafeAPI.lua","Core/Performance.lua","Modules/ForeverTooltip.lua","Modules/ForeverBrowse.lua","Modules/LFGFilters.lua","Modules/EventBus.lua"}) do
   assert(loadfile(file=="Modules/ForeverBrowse.lua" and BROWSE_IMPLEMENTATION or PROJECT_ROOT .. "/" .. file))("GroupGuardLFG",addon)
 end
 local eventFrame=frames[#frames]
