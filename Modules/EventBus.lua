@@ -58,7 +58,6 @@ SafeRegisterEvent("BN_CONNECTED")
 SafeRegisterEvent("PLAYER_GUILD_UPDATE")
 SafeRegisterEvent("RAID_ROSTER_UPDATE")
 SafeRegisterEvent("PARTY_LEADER_CHANGED")
-SafeRegisterEvent("PLAYER_FLAGS_CHANGED")
 SafeRegisterEvent("LFG_LIST_ENTRY_EXPIRED_TOO_MANY_PLAYERS")
 SafeRegisterEvent("LFG_LIST_ENTRY_EXPIRED_TIMEOUT")
 SafeRegisterEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
@@ -334,7 +333,7 @@ local function OnEvent(self, event, arg1, ...)
 
   -- Unit events are global (including target, nameplates and unrelated pets).
   -- Only roster units can change the group scan or its social verdicts.
-  if event == "UNIT_NAME_UPDATE" or event == "UNIT_CONNECTION" or event == "PLAYER_FLAGS_CHANGED" or event == "PLAYER_GUILD_UPDATE" then
+  if event == "UNIT_NAME_UPDATE" or event == "UNIT_CONNECTION" or event == "PLAYER_GUILD_UPDATE" then
     local unit = addon.SafeText and addon:SafeText(arg1)
     if not unit or not (unit == "player" or unit:match("^party%d+$") or unit:match("^raid%d+$")) then return end
   end
@@ -366,7 +365,7 @@ local function OnEvent(self, event, arg1, ...)
     return
   end
 
-  if event == "GROUP_ROSTER_UPDATE" or event == "GROUP_JOINED" or event == "RAID_ROSTER_UPDATE" or event == "PARTY_LEADER_CHANGED" or event == "PLAYER_FLAGS_CHANGED" then
+  if event == "GROUP_ROSTER_UPDATE" or event == "GROUP_JOINED" or event == "RAID_ROSTER_UPDATE" or event == "PARTY_LEADER_CHANGED" then
     local inGroup = SafeInGroupOrRaid()
     if wasInGroup and not inGroup then
       CleanupRuntimeState()

@@ -219,6 +219,8 @@ local LFG_HIGHLIGHT_COLORS = {
   GUILD = { 0.16, 0.34, 0.22, 0.20, 0.30, 0.56, 0.38, 0.23 },
 }
 
+addon.LFG_HIGHLIGHT_COLORS = LFG_HIGHLIGHT_COLORS
+
 local function GetGGHighlightHost(rowFrame)
   if not CanAccessObject(rowFrame) then return nil end
   local host = SafeField(rowFrame, "Contents", "Content", "Button") or rowFrame
@@ -807,6 +809,20 @@ function addon:LFG_EvaluateSearchResultSocial(resultID)
     end
   end
 
+  -- Names are often withheld (always on Retail), but the client still counts
+  -- the friends and guild members inside each group.
+  if not mode then
+    local friends = SafeNumber(info.numBNetFriends, 0) + SafeNumber(info.numCharFriends, 0)
+    local guild = SafeNumber(info.numGuildMates, 0)
+    if friends > 0 and IsLFGSocialModeAllowed("FRIEND") then
+      mode = "FRIEND"
+      reasons[#reasons + 1] = addon:Tr("LABEL_FRIEND") .. ": " .. friends
+    elseif guild > 0 and IsLFGSocialModeAllowed("GUILD") then
+      mode = "GUILD"
+      reasons[#reasons + 1] = addon:Tr("LABEL_GUILD") .. ": " .. guild
+    end
+  end
+
   local pending = (not numKnown) or loaded < num
   if not pending then self._lfgResultSocialCache[resultID] = mode or false end
   -- Retail often withholds member names, so a result can stay pending for good.
@@ -814,6 +830,24 @@ function addon:LFG_EvaluateSearchResultSocial(resultID)
   if mode or not pending then self._lfgResultSocialReasons[resultID] = reasons end
 
   return mode, pending
+end
+
+-- One verdict per search result for every view: "FLAG", "FRIEND", "GUILD" or nil.
+-- A rule match outranks social marks; the player's own listing is never marked.
+function addon:LFG_GetSearchResultVerdict(resultID)
+  local info = self:LFG_API_GetSearchResultInfo(resultID)
+  if type(info) == "table" and info.hasSelf == true then return nil end
+  if self:EvaluateSearchResultFlag(resultID) then return "FLAG" end
+  return (self:LFG_EvaluateSearchResultSocial(resultID)) or nil
+end
+
+-- Rows currently on screen. On Forever that is GroupGuard's own list while it
+-- is shown; otherwise Blizzard's.
+function addon:LFG_GetVisibleSearchRows()
+  local own = self._ggForeverBrowseView
+  if own and own:IsShown() then return self:SafeEnumerateScrollBoxFrames(own.ScrollBox) end
+  local panel = self:GetLFGSearchFrame()
+  return self:SafeEnumerateScrollBoxFrames(self:SafeObjectField(panel, "ScrollBox"))
 end
 
 -- 12.1: told once per listing that the player's own group text was censored.
@@ -836,11 +870,7 @@ function addon:LFG_AddSearchTooltip(tooltip, resultID)
   if self.IsDisabledNow and self:IsDisabledNow() then return end
   if not tooltip or not resultID then return end
 
-  local flagged = self:EvaluateSearchResultFlag(resultID)
-  local mode = flagged and "FLAG" or nil
-  if not mode and self.LFG_EvaluateSearchResultSocial then
-    mode = self:LFG_EvaluateSearchResultSocial(resultID)
-  end
+  local mode = self:LFG_GetSearchResultVerdict(resultID)
 
   -- 12.1: a censored row is worth a tooltip even with no verdict, otherwise the
   -- player cannot tell "no rule matched" apart from "the text was unreadable".
@@ -867,7 +897,7 @@ function addon:LFG_AddSearchTooltip(tooltip, resultID)
 
   if censored then
     tooltip:AddLine("• " .. addon:Tr("LFG_CENSORED_TITLE"), 0.85, 0.85, 0.85, true)
-    tooltip:AddLine("  " .. addon:Tr("LFG_CENSORED_DETAIL"), 0.65, 0.65, 0.65, true)
+    tooltip:AddLine("  " .. addon:Tr(self:IsForeverClient() and "LFG_CENSORED_DETAIL_FOREVER" or "LFG_CENSORED_DETAIL"), 0.65, 0.65, 0.65, true)
   end
 
   if not mode then
@@ -1070,14 +1100,7 @@ function addon:LFG_HighlightSearchResults()
     HookRecycledLFGRow(row)
     local rid = GetResultIDFromRow(row)
     local mode = nil
-    if rid then
-      local flagged = self:EvaluateSearchResultFlag(rid)
-      if flagged then
-        mode = "FLAG"
-      elseif self.db.social_mark_lfg and self.LFG_EvaluateSearchResultSocial then
-        mode = self:LFG_EvaluateSearchResultSocial(rid)
-      end
-    end
+    if rid then mode = self:LFG_GetSearchResultVerdict(rid) end
     PaintGGHighlight(row, mode)
   end
 end
@@ -1102,14 +1125,7 @@ function addon:LFG_HighlightSearchResult(resultID)
         PaintGGHighlight(row, nil)
         return true
       end
-      local mode = nil
-      local flagged = self:EvaluateSearchResultFlag(resultID)
-      if flagged then
-        mode = "FLAG"
-      elseif self.db.social_mark_lfg and self.LFG_EvaluateSearchResultSocial then
-        mode = self:LFG_EvaluateSearchResultSocial(resultID)
-      end
-      PaintGGHighlight(row, mode)
+      PaintGGHighlight(row, self:LFG_GetSearchResultVerdict(resultID))
       return true
     end
   end

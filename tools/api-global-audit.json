@@ -344,6 +344,7 @@
       "next",
       "pairs",
       "pcall",
+      "setmetatable",
       "string",
       "type"
     ],
@@ -555,7 +556,6 @@
       "C_SpecializationInfo",
       "GetSpecialization",
       "GetSpecializationRole",
-      "LFGListFrame",
       "SlashCmdList",
       "canaccessvalue",
       "ipairs",
@@ -577,7 +577,6 @@
       "GetGeneralPlaystyleString",
       "GetTime",
       "IsShiftKeyDown",
-      "LFGListFrame",
       "LFGListUtil_SetSearchEntryTooltip",
       "QueueStatusButton",
       "RAID_CLASS_COLORS",

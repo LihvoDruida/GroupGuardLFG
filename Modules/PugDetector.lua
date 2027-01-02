@@ -183,10 +183,8 @@ local function PugRoleText(unit)
   if Safe and Safe.GroupRole then
     role = Safe.GroupRole(unit) or "NONE"
   end
-  if role == "TANK" then return "Tank" end
-  if role == "HEALER" then return "Heal" end
-  if role == "DAMAGER" then return "DPS" end
-  return "—"
+  if role == "NONE" then return "—" end
+  return addon:Tr("ROLE_" .. role)
 end
 
 local function WipeRows(rows)
@@ -549,7 +547,8 @@ function addon:RefreshPugWindow()
     row.group:SetText(pug.subgroup and tostring(pug.subgroup) or "—")
     row:SetAlpha(pug.online and 1 or 0.48)
     if row.kick then
-      local enabled = canKick and pug.online
+      -- Offline players can be removed too; the row itself is already dimmed.
+      local enabled = canKick
       row.kick:Show()
       row.kick:SetEnabled(enabled)
       row.kick:SetAlpha(enabled and 1 or 0.55)

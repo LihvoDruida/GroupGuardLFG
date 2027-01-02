@@ -561,4 +561,57 @@ observe("one unreadable native result defers to Blizzard instead of showing a pa
 emit("LFG_LIST_SEARCH_RESULTS_RECEIVED")
 observe("the next readable native snapshot restores the filtered list",
   view:IsShown() and not native.ScrollBox:IsShown() and row(150) and row(101))
+
+-- Rule marks, reasons and details on the addon's own rows, with the real modules.
+SlashCmdList={};GetRealmName=function() return "Realm" end
+for _,file in ipairs({"Core/Rules.lua","Core/Social.lua","Modules/LFG.lua","Modules/LFGEnhancements.lua","Modules/LFGAdvisor.lua"}) do
+  assert(loadfile(PROJECT_ROOT.."/"..file))("GroupGuardLFG",addon)
+end
+addon.IsDisabledNow=function() return false end
+reset()
+local db=addon.db
+db.flag_rules,db.language_detect_rules="healer, 12",""
+db.lfg_highlight,db.lfg_highlight_search_members,db.social_mark_lfg=true,true,true
+db.lfg_tooltips,db.lfg_tooltip_reasons,db.lfg_tooltip_details=true,true,true
+C_LFGList.GetSearchResultPlayerInfo=function(id) return {isLeader=true,name=info[id].leaderName,classFilename="DRUID",assignedRole="DAMAGER",level=50,lfgRoles={dps=true}} end
+info[101].leaderName="Healer";info[103].numGuildMates=1;info[104].numCharFriends=2
+info[102].name="|Kq12|k";info[102].comment="|Kq12|k"
+ids={101,102,103,104};emit("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+local function marks(r)
+  local out={}
+  for _,f in ipairs(frames) do if f.parent==r and f.kind=="Texture" and f.color and f.shown then out[#out+1]=f end end
+  return out
+end
+local function marked(r,mode)
+  local list,c=marks(r),addon.LFG_HIGHLIGHT_COLORS[mode]
+  return #list==2 and list[1].color[1]==c[1] and list[2].color[1]==c[5]
+end
+observe("a rule match marks the addon row",marked(row(101),"FLAG"))
+observe("guild and friend counts mark their listings",marked(row(103),"GUILD") and marked(row(104),"FRIEND"))
+observe("an opaque Kstring token never matches a rule",#marks(row(102))==0)
+observe("marking leaves native rows, selection and provider alone",not native.selectionBehavior:HasSelection() and not next(marks(native.ScrollBox)))
+local function details()
+  local out={};for _,r in ipairs(tooltip.details) do if r.shown then out[#out+1]=r.text end end;return table.concat(out,"\n")
+end
+fire(row(101),"OnEnter")
+observe("the row tooltip explains the match",details():find("LABEL_LEADER — REASON_RULE",1,true)~=nil)
+observe("the row tooltip lists details without repeating native lines",details():find("LFG_INSIGHTS_CREATED",1,true) and not details():find("LFG_INSIGHTS_COMP",1,true) and not details():find("LFG_INSIGHTS_ACTIVITY",1,true))
+local tall=tooltip:GetHeight()
+local shift=false;IsShiftKeyDown=function() return shift end
+shift=true;observe("Shift refresh re-renders the hovered listing",addon:LFG_RefreshCurrentSearchTooltip(101) and details():find("LFG_INSIGHTS_CLASSES",1,true)~=nil)
+shift=false
+db.lfg_tooltip_details=false;fire(row(101),"OnEnter")
+observe("turning details off keeps only the reason and shrinks the tooltip",details():find("REASON_RULE",1,true) and not details():find("LFG_INSIGHTS",1,true) and tooltip:GetHeight()<tall)
+db.lfg_tooltips=false;fire(row(101),"OnEnter")
+observe("turning GroupGuard tooltips off leaves the native layout",details()=="")
+fire(row(101),"OnLeave")
+info[101].leaderName="Renamed";emit("LFG_LIST_SEARCH_RESULT_UPDATED",101)
+observe("an updated listing drops a mark that no longer applies",#marks(row(101))==0)
+info[103].hasSelf=true;emit("LFG_LIST_SEARCH_RESULT_UPDATED",103)
+observe("the player's own listing is never marked",#marks(row(103))==0)
+db.lfg_highlight=false;addon:ForeverBrowse_RefreshRows()
+observe("turning highlighting off clears every mark",#marks(row(104))==0)
+db.lfg_highlight=true;addon.LFG_GetSearchResultVerdict=function() error("verdict failed") end
+addon:ForeverBrowse_RefreshRows()
+observe("a failing mark never takes down the results list",view:IsShown() and not addon._ggForeverPresentationError and addon._hookFailures.forever_row_mark>0)
 return observations

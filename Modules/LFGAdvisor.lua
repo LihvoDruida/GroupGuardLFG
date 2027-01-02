@@ -128,13 +128,8 @@ function addon:LFG_AppendAdvisorTooltipLines(tooltip, resultID, insight, ensureH
 end
 
 function addon:LFG_PrintAdvisorStats()
-  local sp = self.GetLFGSearchFrame and self:GetLFGSearchFrame() or (LFGListFrame and LFGListFrame.SearchPanel)
-  local sb = sp and sp.ScrollBox
-  local frames = nil
-  if sb and addon and addon.SafeEnumerateScrollBoxFrames then
-    frames = addon:SafeEnumerateScrollBoxFrames(sb)
-  end
-  if not frames then
+  local frames = self:LFG_GetVisibleSearchRows()
+  if #frames == 0 then
     print((self.printPrefix or "GroupGuard LFG:"), self:Tr("LFG_STATS_NO_RESULTS"))
     return
   end
