@@ -3,6 +3,7 @@ local addonName, addon = ...
 
 local eventFrame = CreateFrame("Frame")
 local wasInGroup = false
+local pausedClean = false
 local C_Timer = C_Timer
 
 local function SafeRegisterEvent(event)
@@ -276,7 +277,6 @@ function addon:ApplySettingsState(reason)
   self._lfgResultFlagReasons = {}
   self._lfgResultSocialCache = {}
   self._lfgResultSocialReasons = {}
-  self._lfgResultCensored = {}
 
   if self.RequestGroupRefresh then self:RequestGroupRefresh() end
   if self.RequestLFGRefresh then self:RequestLFGRefresh(nil, true, true) end
@@ -360,10 +360,14 @@ local function OnEvent(self, event, arg1, ...)
     return
   end
 
+  -- In battlegrounds and arenas the addon is off: clean up once on entry, not
+  -- again for every roster, guild and friend event of the match.
   if addon.IsDisabledNow and addon:IsDisabledNow() then
-    CleanupRuntimeState()
+    if not pausedClean then CleanupRuntimeState() end
+    pausedClean = true
     return
   end
+  pausedClean = false
 
   if event == "GROUP_ROSTER_UPDATE" or event == "GROUP_JOINED" or event == "RAID_ROSTER_UPDATE" or event == "PARTY_LEADER_CHANGED" then
     local inGroup = SafeInGroupOrRaid()
@@ -486,12 +490,13 @@ local function OnEvent(self, event, arg1, ...)
       if not presentationHandled and addon.LFG_HighlightSearchResult then addon:LFG_HighlightSearchResult(arg1) end
       if addon.LFG_RefreshCurrentSearchTooltip then addon:LFG_RefreshCurrentSearchTooltip(arg1) end
     else
-      if addon.LFG_ClearSearchCaches then addon:LFG_ClearSearchCaches() else addon._lfgResultFlagCache = {}; addon._lfgResultFlagReasons = {} end
-      addon:RequestLFGRefresh(nil, false, true)
+      -- This event arrives dozens of times per second on a busy list. Only the
+      -- changed result is re-read; frames and filters need no work here.
+      addon:LFG_ForgetSearchResult(arg1)
+      if addon.LFG_DebouncedHighlightResults then addon:LFG_DebouncedHighlightResults(nil) end
     end
 
   -- 12.1: the player's own listing was censored, or they just revealed it.
-  -- Either way the cached title/description verdict is stale.
   elseif event == "LFG_LIST_CENSORED_ACTIVE_ENTRY_UPDATE"
       or event == "LFG_LIST_REVEALED_CENSORED_ACTIVE_ENTRY" then
     if addon.LFG_API_ClearCaches then addon:LFG_API_ClearCaches("activity") end

@@ -1,26 +1,7 @@
 -- GroupGuard LFG — Modules / LFG
 local addonName, addon = ...
 
--- An error raised inside a hooksecurefunc callback unwinds through the Blizzard
--- function that was hooked, so everything that function had left to do -- laying
--- out panels, showing tabs, filling rows -- silently never happens. Every hook
--- installed from this file goes through this guard instead.
-local function GGHook(target, methodOrFunc, maybeFunc)
-  if type(hooksecurefunc) ~= "function" then return false end
-  local isGlobal = type(methodOrFunc) == "function"
-  local fn = isGlobal and methodOrFunc or maybeFunc
-  if type(fn) ~= "function" then return false end
-  local label = isGlobal and tostring(target) or tostring(methodOrFunc)
-  local guarded = (addon.WrapHookCallback and addon:WrapHookCallback(fn, label)) or fn
-  local ok
-  if isGlobal then
-    ok = pcall(hooksecurefunc, target, guarded)
-  else
-    if addon.Safe and addon.Safe.CanAccessObject and not addon.Safe.CanAccessObject(target) then return false end
-    ok = pcall(hooksecurefunc, target, methodOrFunc, guarded)
-  end
-  return ok and true or false
-end
+local GGHook = addon.HookSafely
 
 local C_Timer = C_Timer
 
@@ -102,18 +83,7 @@ local function SafeField(object, ...)
   return nil
 end
 
-local function CanReadValue(value)
-  if addon and addon.Safe and addon.Safe.CanReadValue then return addon.Safe.CanReadValue(value) end
-  if type(canaccessvalue) == "function" then
-    local ok, allowed = pcall(canaccessvalue, value)
-    if not ok or allowed ~= true then return false end
-  end
-  if type(issecretvalue) == "function" then
-    local ok, secret = pcall(issecretvalue, value)
-    if not ok or secret == true then return false end
-  end
-  return value ~= nil
-end
+local function CanReadValue(value) return addon:SafeCanRead(value) end
 
 -- `fallback` stays nil when omitted. It used to become 0, so every "no ID here"
 -- lookup returned the valid-looking ID 0 and the element-data and parent
@@ -279,6 +249,8 @@ local function PaintGGHighlight(rowFrame, mode)
   -- Do not tint native ResultBG or attach cleanup state to recycled native rows.
   if addon.IsForeverClient and addon:IsForeverClient() then return end
   local host = GetGGHighlightHost(rowFrame)
+  -- An unmarked row needs no textures at all.
+  if not mode and not SafeField(host, "_ggHL") then return end
   local fill, top, bottom = EnsureGGHighlight(host)
   if not fill then return end
 
@@ -371,11 +343,6 @@ function addon:EvaluateApplicantFlag(id)
 
   -- If a friend/guild member is in the applicant composition and ignore is enabled,
   -- the whole applicant is treated as safe for filter actions.
-  if type(info) == "table" and isIgnoredSocialName(info.name) then
-    self._lfgFlagCache[id] = false
-    self._lfgFlagReasons[id] = {}
-    return false
-  end
   if self.LFG_API_GetApplicantMemberInfo then
     for memberIndex = 1, num do
       local memberName = GetApplicantMemberNameSafe(id, memberIndex)
@@ -399,11 +366,6 @@ function addon:EvaluateApplicantFlag(id)
       return true
     end
     return false
-  end
-
-  if type(info) == "table" then
-    testField(addon:Tr("LABEL_COMMENT"), info.comment)
-    testField(addon:Tr("LABEL_NAME"), info.name)
   end
 
   if self.db and self.db.lfg_highlight_search_members and self.LFG_API_GetApplicantMemberInfo then
@@ -467,10 +429,6 @@ function addon:LFG_EvaluateApplicantSocial(id)
     return nil
   end
 
-  if type(info) == "table" then
-    testName(addon:Tr("LABEL_NAME"), info.name)
-  end
-
   if self.db and self.db.lfg_highlight_search_members and self.LFG_API_GetApplicantMemberInfo then
     for memberIndex = 1, num do
       local name = GetApplicantMemberNameSafe(id, memberIndex)
@@ -497,7 +455,6 @@ function addon:LFG_ClearSearchCaches()
   self._lfgResultFlagReasons = {}
   self._lfgResultSocialCache = {}
   self._lfgResultSocialReasons = {}
-  self._lfgResultCensored = {}
   if self.LFG_API_ClearCaches then self:LFG_API_ClearCaches("search") end
 end
 
@@ -675,19 +632,6 @@ function addon:EvaluateSearchResultFlag(resultID)
     return false
   end
 
-  -- 12.1: while a listing is censored the client withholds name/comment/voiceChat,
-  -- so testing them would produce a false "clean" verdict. The row is recorded as
-  -- censored instead, and only the fields that stay readable are checked.
-  self._lfgResultCensored = self._lfgResultCensored or {}
-  local censored = self:LFG_IsSearchResultCensored(resultID, info)
-  self._lfgResultCensored[resultID] = censored or nil
-
-  if not censored then
-    testField(addon:Tr("LABEL_TITLE"), info.name, false)
-    testField(addon:Tr("LABEL_COMMENT"), info.comment, false)
-    testField(addon:Tr("LABEL_VOICE"), info.voiceChat, false)
-  end
-
   -- Forever renders searchResultInfo.leaderName as the visible row title and
   -- GetSearchResultLeaderInfo().name in the tooltip. Prefer the dedicated leader
   -- API when available, then fall back to searchResultInfo.leaderName.
@@ -740,9 +684,10 @@ function addon:EvaluateSearchResultFlag(resultID)
         self._lfgResultFlagReasons[resultID] = reasons
         return true, false
       end
-      if CanReadValue(name) and type(name) == "string" and name ~= "" then
-        loaded = loaded + 1
-      end
+      -- A record without a name is complete: Retail withholds member names on
+      -- purpose. Waiting for them kept every Retail row uncached for good.
+      -- LFG_LIST_SEARCH_RESULT_UPDATED drops the verdict if data changes.
+      loaded = loaded + 1
     end
   end
 
@@ -802,9 +747,7 @@ function addon:LFG_EvaluateSearchResultSocial(resultID)
         local name = playerInfo.name
         if self.NormalizePlayerNameForClient then name = self:NormalizePlayerNameForClient(name) end
         testName(addon:Tr("LABEL_MEMBER"), name)
-        if CanReadValue(name) and type(name) == "string" and name ~= "" then
-          loaded = loaded + 1
-        end
+        loaded = loaded + 1
       end
     end
   end
@@ -834,11 +777,15 @@ end
 
 -- One verdict per search result for every view: "FLAG", "FRIEND", "GUILD" or nil.
 -- A rule match outranks social marks; the player's own listing is never marked.
+-- The second result is true while the client has not delivered all member data.
 function addon:LFG_GetSearchResultVerdict(resultID)
   local info = self:LFG_API_GetSearchResultInfo(resultID)
-  if type(info) == "table" and info.hasSelf == true then return nil end
-  if self:EvaluateSearchResultFlag(resultID) then return "FLAG" end
-  return (self:LFG_EvaluateSearchResultSocial(resultID)) or nil
+  if type(info) ~= "table" then return nil, true end
+  if info.hasSelf == true then return nil, false end
+  local flagged, flagPending = self:EvaluateSearchResultFlag(resultID)
+  if flagged then return "FLAG", false end
+  local mode, socialPending = self:LFG_EvaluateSearchResultSocial(resultID)
+  return mode or nil, flagPending or socialPending
 end
 
 -- Rows currently on screen. On Forever that is GroupGuard's own list while it
@@ -872,16 +819,12 @@ function addon:LFG_AddSearchTooltip(tooltip, resultID)
 
   local mode = self:LFG_GetSearchResultVerdict(resultID)
 
-  -- 12.1: a censored row is worth a tooltip even with no verdict, otherwise the
-  -- player cannot tell "no rule matched" apart from "the text was unreadable".
-  local censored = self._lfgResultCensored and self._lfgResultCensored[resultID] or false
-  if not mode and not censored then return end
+  if not mode then return end
 
   local now = GetTime and GetTime() or 0
-  local cacheKey = (mode or "NONE") .. (censored and ":CENSORED" or "")
-  if tooltip._ggLastResultID == resultID and tooltip._ggLastMode == cacheKey and (tooltip._ggLastAddedAt or 0) + 0.05 > now then return end
+  if tooltip._ggLastResultID == resultID and tooltip._ggLastMode == mode and (tooltip._ggLastAddedAt or 0) + 0.05 > now then return end
   tooltip._ggLastResultID = resultID
-  tooltip._ggLastMode = cacheKey
+  tooltip._ggLastMode = mode
   tooltip._ggLastAddedAt = now
 
   tooltip:AddLine(" ")
@@ -889,20 +832,8 @@ function addon:LFG_AddSearchTooltip(tooltip, resultID)
     tooltip:AddLine("|cff44aaff" .. addon:Tr("TOOLTIP_FRIEND_GROUP") .. "|r")
   elseif mode == "GUILD" then
     tooltip:AddLine("|cff44ff77" .. addon:Tr("TOOLTIP_GUILD_GROUP") .. "|r")
-  elseif mode == "FLAG" then
-    tooltip:AddLine("|cffff5544GroupGuard LFG|r")
   else
-    tooltip:AddLine("|cffaaaaaaGroupGuard LFG|r")
-  end
-
-  if censored then
-    tooltip:AddLine("• " .. addon:Tr("LFG_CENSORED_TITLE"), 0.85, 0.85, 0.85, true)
-    tooltip:AddLine("  " .. addon:Tr(self:IsForeverClient() and "LFG_CENSORED_DETAIL_FOREVER" or "LFG_CENSORED_DETAIL"), 0.65, 0.65, 0.65, true)
-  end
-
-  if not mode then
-    tooltip:Show()
-    return
+    tooltip:AddLine("|cffff5544GroupGuard LFG|r")
   end
 
   if self.db.lfg_tooltip_reasons then
@@ -999,7 +930,7 @@ function addon:LFG_HookApplicantTooltip(row)
   pcall(hookScript, row, "OnLeave", function(frame)
     if GameTooltip and GameTooltip.GetOwner and GameTooltip.Hide then
       local okOwner, owner = pcall(GameTooltip.GetOwner, GameTooltip)
-      if okOwner and owner == frame then pcall(GameTooltip.Hide, GameTooltip) end
+      if okOwner and addon:SafeCanRead(owner) and owner == frame then pcall(GameTooltip.Hide, GameTooltip) end
     end
   end)
 end
@@ -1052,32 +983,38 @@ end
 
 function addon:LFG_RetryHighlightSearchResults(force)
   local sp = self.GetLFGSearchFrame and self:GetLFGSearchFrame() or (LFGListFrame and LFGListFrame.SearchPanel)
-  if not (sp and sp.IsVisible and sp:IsVisible()) then return end
+  if not (sp and sp.IsVisible and self:SafeBool(sp:IsVisible())) then return end
   if self._lfgResultRetryScheduled and not force then return end
   if force then self._lfgResultRetryScheduled = false end
 
   self._lfgResultRetryScheduled = true
   self._lfgResultRetryToken = (self._lfgResultRetryToken or 0) + 1
   local token = self._lfgResultRetryToken
-  self:LFG_ClearSearchCaches()
+  -- Cached verdicts stay valid: search and result events drop exactly what
+  -- changed. Clearing everything here re-read the whole list on each scroll.
+  if force then self:LFG_ClearSearchCaches() end
 
-  local delays = { 0.08, 0.30 }
   if not (C_Timer and C_Timer.After) then
-    addon:LFG_HighlightSearchResults()
     addon._lfgResultRetryScheduled = false
+    addon:LFG_HighlightSearchResults()
     return
   end
-  for index, delay in ipairs(delays) do
-    C_Timer.After(delay, function()
-      if addon._lfgResultRetryToken ~= token then return end
-      -- Release the latch first: an error while painting must not block every
-      -- later refresh of the search list.
-      if index == #delays then addon._lfgResultRetryScheduled = false end
-      addon:LFG_HighlightSearchResults()
-    end)
-  end
+  -- Етап 1: намалювати відоме. Етап 2: один повтор, лише якщо клієнт ще не
+  -- віддав частину даних.
+  C_Timer.After(0.08, function()
+    if addon._lfgResultRetryToken ~= token then return end
+    -- Release the latch first: an error while painting must not block every
+    -- later refresh of the search list.
+    addon._lfgResultRetryScheduled = false
+    if addon:LFG_HighlightSearchResults() then
+      C_Timer.After(0.25, function()
+        if addon._lfgResultRetryToken == token then addon:LFG_HighlightSearchResults() end
+      end)
+    end
+  end)
 end
 
+-- Returns true when some visible row still waits for member data.
 function addon:LFG_HighlightSearchResults()
   if self.IsForeverClient and self:IsForeverClient() then
     if self.ForeverBrowse_RefreshRows then self:ForeverBrowse_RefreshRows() end
@@ -1086,7 +1023,7 @@ function addon:LFG_HighlightSearchResults()
   local sp = self.GetLFGSearchFrame and self:GetLFGSearchFrame() or (LFGListFrame and LFGListFrame.SearchPanel)
   local sb = sp and sp.ScrollBox
   if not sb then return end
-  if sp.IsVisible and not sp:IsVisible() then return end
+  if sp.IsVisible and not self:SafeBool(sp:IsVisible()) then return end
 
   if not self.db or not self.db.lfg_highlight then
     ClearGGHighlightsInScrollBox(sb)
@@ -1096,13 +1033,16 @@ function addon:LFG_HighlightSearchResults()
   local frames = EnumerateScrollBoxFrames(sb)
   if not frames then return end
 
+  local anyPending = false
   for _, row in ipairs(frames) do
     HookRecycledLFGRow(row)
     local rid = GetResultIDFromRow(row)
-    local mode = nil
-    if rid then mode = self:LFG_GetSearchResultVerdict(rid) end
+    local mode, pending = nil, false
+    if rid then mode, pending = self:LFG_GetSearchResultVerdict(rid) end
+    anyPending = anyPending or pending
     PaintGGHighlight(row, mode)
   end
+  return anyPending
 end
 
 function addon:LFG_HighlightSearchResult(resultID)
@@ -1114,7 +1054,7 @@ function addon:LFG_HighlightSearchResult(resultID)
   end
   local sp = self.GetLFGSearchFrame and self:GetLFGSearchFrame() or (LFGListFrame and LFGListFrame.SearchPanel)
   local sb = sp and sp.ScrollBox
-  if not sb or (sp.IsVisible and not sp:IsVisible()) then return false end
+  if not sb or (sp.IsVisible and not self:SafeBool(sp:IsVisible())) then return false end
 
   local frames = EnumerateScrollBoxFrames(sb)
   if not frames then return false end
@@ -1187,8 +1127,6 @@ function addon:LFG_HookSearchPanel()
   end
 
   if addon.InitPGFIntegration then addon:InitPGFIntegration() end
-  -- Mainline 12.1 reveal/censor hooks are capability guarded internally.
-  if addon.LFG_InstallCensorHooks then addon:LFG_InstallCensorHooks() end
 
   if not addon._ggHookedSearchPanelMainline then
     local hooked = false

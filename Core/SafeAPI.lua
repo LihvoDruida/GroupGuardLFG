@@ -4,31 +4,43 @@ local addonName, addon = ...
 
 local type, tostring, tonumber, pairs, ipairs = type, tostring, tonumber, pairs, ipairs
 
+-- Shared by every guarded lookup. A fresh closure per field read used to be the
+-- largest source of garbage while a search list was refreshing.
+local function Index(object, key) return object[key] end
+
+-- The single gate for 12.x secret values. Never compare, test or concatenate a
+-- value before it passed here: with a secret each of those raises an error.
+-- type() is the only operation that is always allowed.
 function addon:SafeCanRead(value)
-  -- Never compare/test a possibly-secret value before asking Blizzard whether
-  -- addon code may read it. In Midnight, the guard itself must be the first
-  -- operation performed on the value.
+  -- canaccessvalue answers the whole question ("may this caller operate on the
+  -- value"); issecretvalue is needed only on clients without it. An error while
+  -- asking counts as "no".
   if type(canaccessvalue) == "function" then
     local ok, allowed = pcall(canaccessvalue, value)
     if not ok or allowed ~= true then return false end
-  end
-  if type(issecretvalue) == "function" then
+  elseif type(issecretvalue) == "function" then
     local ok, secret = pcall(issecretvalue, value)
-    if not ok or secret == true then return false end
+    if not ok or secret ~= false then return false end
   end
   return value ~= nil
 end
+-- Older names for the same check.
+addon.CanAccessValue = addon.SafeCanRead
+addon.CanAccess = addon.SafeCanRead
 
 function addon:SafeCanAccessTable(value)
-  if not self:SafeCanRead(value) then return false end
   if type(value) ~= "table" then return false end
+  -- canaccesstable covers the table value itself as well as its contents.
   if type(canaccesstable) == "function" then
     local ok, allowed = pcall(canaccesstable, value)
     if not ok or allowed ~= true then return false end
+  elseif not self:SafeCanRead(value) then
+    return false
   end
+  -- Contents that would read back as secrets make lengths and keys unusable.
   if type(issecrettable) == "function" then
     local ok, secret = pcall(issecrettable, value)
-    if not ok or secret == true then return false end
+    if not ok or secret ~= false then return false end
   end
   return true
 end
@@ -42,7 +54,8 @@ end
 
 function addon:SafeNumber(value, fallback)
   if not self:SafeCanRead(value) then return fallback end
-  local ok, result = pcall(tonumber, value)
+  local ok, result = true, value
+  if type(value) ~= "number" then ok, result = pcall(tonumber, value) end
   if ok and type(result) == "number" and result == result and result ~= math.huge and result ~= -math.huge then return result end
   return fallback
 end
@@ -63,11 +76,11 @@ end
 -- error in a tainted execution path, so object access is checked before we
 -- inspect or decorate frames returned by Blizzard UI code.
 function addon:SafeCanAccessObject(object)
-  if not self:SafeCanRead(object) then return false end
   local objectType = type(object)
   if objectType ~= "table" and objectType ~= "userdata" then return false end
+  if not self:SafeCanRead(object) then return false end
 
-  local okMethod, method = pcall(function() return object.CanBeAccessedInContext end)
+  local okMethod, method = pcall(Index, object, "CanBeAccessedInContext")
   if not okMethod then return false end
   if type(method) == "function" then
     local okAccess, canAccess = pcall(method, object)
@@ -78,21 +91,21 @@ end
 
 function addon:SafeObjectMethod(object, methodName)
   if not self:SafeCanAccessObject(object) or type(methodName) ~= "string" then return nil end
-  local ok, method = pcall(function() return object[methodName] end)
+  local ok, method = pcall(Index, object, methodName)
   if ok and type(method) == "function" then return method end
   return nil
 end
 
 function addon:SafeObjectField(object, key)
   if not self:SafeCanAccessObject(object) then return nil end
-  local ok, value = pcall(function() return object[key] end)
+  local ok, value = pcall(Index, object, key)
   if not ok or not self:SafeCanRead(value) then return nil end
   return value
 end
 
 function addon:SafeTableField(tbl, key)
   if not self:SafeCanAccessTable(tbl) then return nil end
-  local ok, value = pcall(function() return tbl[key] end)
+  local ok, value = pcall(Index, tbl, key)
   if not ok or not self:SafeCanRead(value) then return nil end
   return value
 end
@@ -369,6 +382,18 @@ function addon:WrapHookCallback(fn, label)
   end
 end
 
+-- Post-hook a global function (name, callback) or an object method
+-- (object, name, callback) with the error guard above.
+function addon.HookSafely(target, methodOrFunc, maybeFunc)
+  if type(hooksecurefunc) ~= "function" then return false end
+  local isGlobal = type(methodOrFunc) == "function"
+  local callback = isGlobal and methodOrFunc or maybeFunc
+  if type(callback) ~= "function" then return false end
+  if isGlobal then return (pcall(hooksecurefunc, target, addon:WrapHookCallback(callback, tostring(target)))) end
+  if not addon:SafeCanAccessObject(target) then return false end
+  return (pcall(hooksecurefunc, target, methodOrFunc, addon:WrapHookCallback(callback, tostring(methodOrFunc))))
+end
+
 function addon:SafeHookOnce(key, target, methodOrFunc, maybeFunc)
   if type(hooksecurefunc) ~= "function" or not key then return false end
   self._safeHookKeys = self._safeHookKeys or {}
@@ -414,11 +439,10 @@ function addon:SafeObserveScrollBox(scrollBox, key, onFramesChanged, onScroll)
   if self._observedScrollBoxes[key] then return true end
   self._observedScrollBoxes[key] = true
 
+  -- Update fires on every scrolled frame, and most observers only schedule a
+  -- debounced refresh; the one that needs the rows enumerates them itself.
   local function callFrames()
-    if type(onFramesChanged) == "function" then
-      local frames = addon:SafeEnumerateScrollBoxFrames(scrollBox)
-      pcall(onFramesChanged, frames, scrollBox)
-    end
+    if type(onFramesChanged) == "function" then pcall(onFramesChanged, scrollBox) end
   end
 
   local function callScroll(frame)
@@ -443,15 +467,15 @@ function addon:SafeObserveScrollBox(scrollBox, key, onFramesChanged, onScroll)
   return true
 end
 
+-- The snapshot readers below check access to a table once and then read up to
+-- thirty fields from it. Every value is still checked on its own.
 local function SafeTableValue(self, t, key)
-  if not self:SafeCanAccessTable(t) then return nil end
-  local ok, value = pcall(function() return t[key] end)
+  local ok, value = pcall(Index, t, key)
   if not ok or not self:SafeCanRead(value) then return nil end
   return value
 end
 
 local function FirstSafeTableValue(self, t, keys)
-  if not self:SafeCanAccessTable(t) then return nil end
   for i = 1, #keys do
     local value = SafeTableValue(self, t, keys[i])
     if value ~= nil then return value end
@@ -740,7 +764,6 @@ function addon:LFG_API_GetSearchResultInfo(resultID)
     searchResultID = resultID,
     name = FirstSafeTableText(self, info, { "name" }),
     comment = FirstSafeTableText(self, info, { "comment" }),
-    voiceChat = FirstSafeTableText(self, info, { "voiceChat" }),
     voiceMode = FirstSafeTableNumber(self, info, { "voiceMode" }, nil),
     leaderName = (function()
       local value = FirstSafeTableText(self, info, { "leaderName" })
@@ -755,7 +778,6 @@ function addon:LFG_API_GetSearchResultInfo(resultID)
     numBNetFriends = FirstSafeTableNumber(self, info, { "numBNetFriends" }, 0) or 0,
     numCharFriends = FirstSafeTableNumber(self, info, { "numCharFriends" }, 0) or 0,
     numGuildMates = FirstSafeTableNumber(self, info, { "numGuildMates" }, 0) or 0,
-    censored = self:SafeBool(SafeTableValue(self, info, "censored")),
     hasSelf = self:SafeOptionalBool(SafeTableValue(self, info, "hasSelf")),
     isDelisted = self:SafeOptionalBool(SafeTableValue(self, info, "isDelisted")),
     newPlayerFriendly = self:SafeBool(SafeTableValue(self, info, "newPlayerFriendly")),
@@ -1184,55 +1206,7 @@ addon.LFG.GetSearchResultPlayerInfo = function(resultID, memberIndex) return add
 addon.LFG.GetSearchResultLeaderInfo = function(resultID) return addon:LFG_API_GetSearchResultLeaderInfo(resultID) end
 addon.LFG.GetSearchResultMemberCounts = function(resultID) return addon:LFG_API_GetSearchResultMemberCounts(resultID) end
 
--- 12.1 (Curse of Ula'tek): censored listings
---------------------------------------------------
--- LfgSearchResultData and LfgEntryData gained a `censored` flag. While it is set
--- the client withholds name/comment/voiceChat and the row renders as
--- "[Censored] Click to show" until RevealCensoredSearchResult is called.
--- Rule matching on that hidden text would silently return "clean", so every
--- consumer has to ask whether a listing is censored before trusting its text.
-
-function addon:LFG_IsCensorshipSupported()
-  return C_LFGList ~= nil and type(C_LFGList.RevealCensoredSearchResult) == "function"
-end
-
-function addon:LFG_IsSearchResultCensored(resultID, info)
-  if not self:LFG_IsCensorshipSupported() then return false end
-  if type(info) ~= "table" then
-    info = self:LFG_API_GetSearchResultInfo(resultID)
-  end
-  if type(info) ~= "table" then return false end
-  return self:SafeBool(info.censored)
-end
-
-function addon:LFG_IsActiveEntryCensored(entry)
-  if not self:LFG_IsCensorshipSupported() then return false end
-  if type(entry) ~= "table" then
-    entry = self:LFG_API_GetActiveEntryInfo()
-  end
-  if type(entry) ~= "table" then return false end
-  return self:SafeBool(entry.censored)
-end
-
--- True when the player's own listing was censored and they have not yet chosen
--- to edit or keep it. Blizzard blocks listing edits in that state.
-function addon:LFG_IsCensoredActiveEntryUnresolved()
-  if not (C_LFGList and type(C_LFGList.IsCensoredActiveEntryUnresolved) == "function") then return false end
-  local ok, unresolved = pcall(C_LFGList.IsCensoredActiveEntryUnresolved)
-  if not ok then return false end
-  return self:SafeBool(unresolved)
-end
-
-function addon:LFG_RevealSearchResult(resultID)
-  resultID = self:SafeNumber(resultID, nil)
-  if not resultID or not self:LFG_IsCensorshipSupported() then return false end
-  local ok = pcall(C_LFGList.RevealCensoredSearchResult, resultID)
-  if ok then self:LFG_ForgetSearchResult(resultID) end
-  return ok
-end
-
--- Drops every cached verdict for one search result so the next pass re-reads the
--- now-revealed text instead of the censored placeholder.
+-- Drops every cached verdict for one search result so the next pass re-reads it.
 function addon:LFG_ForgetSearchResult(resultID)
   resultID = self:SafeNumber(resultID, nil)
   if not resultID then return end
@@ -1263,32 +1237,6 @@ function addon:LFG_ForgetSearchResult(resultID)
   if self._lfgResultFlagReasons then self._lfgResultFlagReasons[resultID] = nil end
   if self._lfgResultSocialCache then self._lfgResultSocialCache[resultID] = nil end
   if self._lfgResultSocialReasons then self._lfgResultSocialReasons[resultID] = nil end
-end
-
-addon.LFG.IsSearchResultCensored = function(resultID, info) return addon:LFG_IsSearchResultCensored(resultID, info) end
-addon.LFG.IsActiveEntryCensored = function(entry) return addon:LFG_IsActiveEntryCensored(entry) end
-addon.LFG.IsCensoredActiveEntryUnresolved = function() return addon:LFG_IsCensoredActiveEntryUnresolved() end
-addon.LFG.RevealSearchResult = function(resultID) return addon:LFG_RevealSearchResult(resultID) end
-
--- Blizzard reveals a listing from its own row click; mirror that so our cached
--- verdict for the row is dropped at the same moment the text becomes readable.
-function addon:LFG_InstallCensorHooks()
-  if self._lfgCensorHooksInstalled then return end
-  if not self:LFG_IsCensorshipSupported() then return end
-  if type(hooksecurefunc) ~= "function" or type(LFGListSearchEntry_Update) ~= "function" then return end
-  -- Never wrap C_LFGList functions themselves: an addon-installed wrapper sits
-  -- on Blizzard's own call path (see the C_LFGList.Search ADDON_ACTION_BLOCKED).
-  -- Blizzard's row click reveals the listing and then calls the Lua function
-  -- LFGListSearchEntry_Update(row); drop the cached censored copy there.
-  local ok = pcall(hooksecurefunc, "LFGListSearchEntry_Update", self:WrapHookCallback(function(row)
-    local resultID = addon:SafeNumber(addon:SafeObjectField(row, "resultID"), nil)
-    if not resultID or not addon:LFG_IsSearchResultCensored(resultID) then return end
-    addon:LFG_ForgetSearchResult(resultID)
-    if not addon:LFG_IsSearchResultCensored(resultID) and addon.LFG_RetryHighlightSearchResults then
-      addon:LFG_RetryHighlightSearchResults(true)
-    end
-  end, "LFGListSearchEntry_Update:censor"))
-  self._lfgCensorHooksInstalled = ok and true or false
 end
 
 function addon:LFG_API_DebugDump()

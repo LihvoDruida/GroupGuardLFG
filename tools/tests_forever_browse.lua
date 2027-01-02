@@ -570,7 +570,7 @@ end
 addon.IsDisabledNow=function() return false end
 reset()
 local db=addon.db
-db.flag_rules,db.language_detect_rules="healer, 12",""
+db.flag_rules="healer, 12"
 db.lfg_highlight,db.lfg_highlight_search_members,db.social_mark_lfg=true,true,true
 db.lfg_tooltips,db.lfg_tooltip_reasons,db.lfg_tooltip_details=true,true,true
 C_LFGList.GetSearchResultPlayerInfo=function(id) return {isLeader=true,name=info[id].leaderName,classFilename="DRUID",assignedRole="DAMAGER",level=50,lfgRoles={dps=true}} end
@@ -588,7 +588,7 @@ local function marked(r,mode)
 end
 observe("a rule match marks the addon row",marked(row(101),"FLAG"))
 observe("guild and friend counts mark their listings",marked(row(103),"GUILD") and marked(row(104),"FRIEND"))
-observe("an opaque Kstring token never matches a rule",#marks(row(102))==0)
+observe("opaque listing text is never matched against rules",#marks(row(102))==0)
 observe("marking leaves native rows, selection and provider alone",not native.selectionBehavior:HasSelection() and not next(marks(native.ScrollBox)))
 local function details()
   local out={};for _,r in ipairs(tooltip.details) do if r.shown then out[#out+1]=r.text end end;return table.concat(out,"\n")

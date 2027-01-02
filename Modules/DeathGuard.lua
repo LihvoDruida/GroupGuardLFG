@@ -50,7 +50,7 @@ local function IsShown(frame)
   local method = SafeObjectMethod(frame, "IsShown")
   if not method then return true end
   local ok, shown = pcall(method, frame)
-  return ok and shown == true
+  return ok and addon:SafeBool(shown)
 end
 
 function DeathGuard:GetLockSeconds()

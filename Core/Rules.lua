@@ -92,27 +92,8 @@ end
 
 -- =========================================================
 
-local function CanAccess(v)
-  -- Do not call IsMidnightOrLater here.
-  -- In modular builds this helper can be local to another file, and WoW can also expose
-  -- different API behavior by client. Direct guarded checks are safer and fast enough.
-  if type(canaccessvalue) == "function" then
-    local ok, allowed = pcall(canaccessvalue, v)
-    if not ok or not allowed then return false end
-  end
-
-  if type(issecretvalue) == "function" then
-    local ok, secret = pcall(issecretvalue, v)
-    if not ok or secret then return false end
-  end
-
-  -- Comparing a secret value is itself an error, so nil is tested last.
-  return v ~= nil
-end
-
-function addon:CanAccess(v)
-  return CanAccess(v)
-end
+-- SafeAPI loads before this file; see SafeCanRead for the rules on secrets.
+local function CanAccess(v) return addon:SafeCanRead(v) end
 
 local CYRILLIC_LOWER_MAP = {
   ["А"]="а", ["Б"]="б", ["В"]="в", ["Г"]="г", ["Д"]="д", ["Е"]="е", ["Ё"]="ё", ["Ж"]="ж",
@@ -188,10 +169,7 @@ function addon:GetRuleSignature()
   if not db then return "" end
   local parts = {
     tostring(db.flag_rules or ""),
-    tostring(db.language_detect_rules or ""),
     db.language_detect_enabled and "1" or "0",
-    db.language_detect_keywords and "1" or "0",
-    db.language_detect_scripts and "1" or "0",
   }
   for i = 1, #LANGUAGE_SCRIPT_DETECTORS do
     parts[#parts + 1] = db[LANGUAGE_SCRIPT_DETECTORS[i].key] and "1" or "0"
@@ -206,44 +184,14 @@ function addon:RebuildFlagRules(force)
   self._flagRulesSource = source
 end
 
-function addon:RebuildLanguageRules(force)
-  local source = self.db and self.db.language_detect_rules or ""
-  if not force and self._languageRules and self._languageRulesSource == source then return end
-  self._languageRules = SplitRules(source)
-  self._languageRulesSource = source
-end
-
 local function HasLuaPattern(text, pattern)
   if not text or not pattern then return false end
   local ok, pos = pcall(string.find, text, pattern)
   return ok and pos ~= nil
 end
 
--- `haystack` lets callers that already normalized the text skip a second
--- lowercase pass over the same string on every clean listing.
-function addon:GetLanguageKeywordReason(text, haystack)
-  if not (self.db and self.db.language_detect_enabled and self.db.language_detect_keywords) then return nil end
-  haystack = haystack or NormalizeForRules(text)
-  if not haystack then return nil end
-
-  local rules = self._languageRules
-  if not rules then
-    self:RebuildLanguageRules()
-    rules = self._languageRules
-  end
-  if not rules then return nil end
-
-  for i = 1, #rules do
-    local rule = rules[i]
-    if rule ~= "" and string.find(haystack, rule, 1, true) then
-      return self:Tr("REASON_LANGUAGE", rule)
-    end
-  end
-  return nil
-end
-
 function addon:GetLanguageScriptReason(text)
-  if not (self.db and self.db.language_detect_enabled and self.db.language_detect_scripts) then return nil end
+  if not (self.db and self.db.language_detect_enabled) then return nil end
   if not CanAccess(text) then return nil end
 
   -- UTF-8 byte-range signals. These are script hints only, not nationality detection.
@@ -255,20 +203,11 @@ function addon:GetLanguageScriptReason(text)
   return nil
 end
 
-function addon:IsLanguageFlaggedText(text)
-  return (self:GetLanguageKeywordReason(text) ~= nil) or (self:GetLanguageScriptReason(text) ~= nil)
-end
-
 local FALSE_RESULT = { false }
 
 function addon:GetFlagReason(text)
   -- Етап 1: секретний текст не можна ні порівнювати, ні робити ключем кешу.
   if not CanAccess(text) then return false, nil end
-
-  -- Titles and comments arrive as Kstrings ("|Kq12|k"): an opaque token that
-  -- only the client can render. Matching a rule against the token itself would
-  -- flag listings at random (a rule "12" matches the example), so drop it.
-  if type(text) == "string" and text:find("|K", 1, true) then text = text:gsub("|K.-|k", "") end
 
   -- Етап 2: готовий вердикт із кешу.
   local memoKey = type(text) == "string" and text ~= "" and text or nil
@@ -286,7 +225,7 @@ function addon:GetFlagReason(text)
     rules = self._flagRules
   end
 
-  -- Етап 3: правила користувача мають пріоритет над мовними ознаками.
+  -- Етап 3: правила користувача мають пріоритет над перевіркою писемності.
   local flagged, reason = false, nil
   for i = 1, #rules do
     local rule = rules[i]
@@ -297,7 +236,7 @@ function addon:GetFlagReason(text)
   end
 
   if not flagged then
-    reason = self:GetLanguageKeywordReason(text, haystack) or self:GetLanguageScriptReason(text)
+    reason = self:GetLanguageScriptReason(text)
     if reason then flagged = true end
   end
 
@@ -327,7 +266,6 @@ function addon:RebuildCaches()
   self.realm_name = GetRealmName() or self.realm_name or ""
   self:InvalidateInstanceFlags()
   self:RebuildFlagRules()
-  self:RebuildLanguageRules()
 
   -- Only a real change to any verdict input drops the memo. Zoning, which is
   -- what calls this most often, now leaves the warmed cache intact.

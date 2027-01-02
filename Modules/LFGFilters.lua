@@ -7,7 +7,6 @@
 local addonName, addon = ...
 
 local type, pairs, ipairs, tonumber = type, pairs, ipairs, tonumber
-local tinsert = table.insert
 local table_sort = table.sort
 
 local DUNGEON_CATEGORY_ID = 2
@@ -126,13 +125,6 @@ local function NormalizeLevelRange(minLevel, maxLevel)
     minLevel, maxLevel = maxLevel, minLevel
   end
   return minLevel, maxLevel
-end
-
-local function CopyArray(source)
-  local out = {}
-  if type(source) ~= "table" then return out end
-  for i = 1, #source do out[i] = source[i] end
-  return out
 end
 
 -- Retail filters run through Blizzard's own dungeon advanced filter

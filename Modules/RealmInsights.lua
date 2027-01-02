@@ -2,26 +2,7 @@
 -- Optional technical realm-locale hints inspired by GroupfinderFlags, without replacing Blizzard/PGF UI.
 local addonName, addon = ...
 
--- An error raised inside a hooksecurefunc callback unwinds through the Blizzard
--- function that was hooked, so everything that function had left to do -- laying
--- out panels, showing tabs, filling rows -- silently never happens. Every hook
--- installed from this file goes through this guard instead.
-local function GGHook(target, methodOrFunc, maybeFunc)
-  if type(hooksecurefunc) ~= "function" then return false end
-  local isGlobal = type(methodOrFunc) == "function"
-  local fn = isGlobal and methodOrFunc or maybeFunc
-  if type(fn) ~= "function" then return false end
-  local label = isGlobal and tostring(target) or tostring(methodOrFunc)
-  local guarded = (addon.WrapHookCallback and addon:WrapHookCallback(fn, label)) or fn
-  local ok
-  if isGlobal then
-    ok = pcall(hooksecurefunc, target, guarded)
-  else
-    if addon.Safe and addon.Safe.CanAccessObject and not addon.Safe.CanAccessObject(target) then return false end
-    ok = pcall(hooksecurefunc, target, methodOrFunc, guarded)
-  end
-  return ok and true or false
-end
+local GGHook = addon.HookSafely
 
 local C_Timer = C_Timer
 
@@ -58,18 +39,7 @@ local REALM_BADGE_SHORT = {
   mexican = "LA",
 }
 
-local function CanReadValue(value)
-  if addon and addon.Safe and addon.Safe.CanReadValue then return addon.Safe.CanReadValue(value) end
-  if type(canaccessvalue) == "function" then
-    local ok, allowed = pcall(canaccessvalue, value)
-    if not ok or allowed ~= true then return false end
-  end
-  if type(issecretvalue) == "function" then
-    local ok, secret = pcall(issecretvalue, value)
-    if not ok or secret == true then return false end
-  end
-  return value ~= nil
-end
+local function CanReadValue(value) return addon:SafeCanRead(value) end
 
 local function SafeText(value)
   if not CanReadValue(value) then return nil end
@@ -262,7 +232,7 @@ local function FlushRealmBadgeRefresh()
     local isShown = Safe and Safe.ObjectMethod and Safe.ObjectMethod(row, "IsShown")
     local okShown, shown = false, false
     if isShown then okShown, shown = pcall(isShown, row) end
-    if okShown and shown == true then addon:LFG_PaintRealmBadge(row, GetResultIDFromRow(row)) end
+    if okShown and addon:SafeBool(shown) then addon:LFG_PaintRealmBadge(row, GetResultIDFromRow(row)) end
   end
 end
 
@@ -310,7 +280,7 @@ function addon:LFG_PaintRealmBadge(row, resultID)
   local isShown = Safe.ObjectMethod(row, "IsShown")
   if isShown then
     local okShown, shown = pcall(isShown, row)
-    if okShown and shown ~= true then return end
+    if okShown and not self:SafeBool(shown) then return end
   end
   if not resultID then return end
   local realm = GetSearchResultLeaderRealm(resultID)

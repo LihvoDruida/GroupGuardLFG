@@ -2,9 +2,6 @@ local addon = dofile("run.lua")
 addon:EnsureDB()
 addon.db.flag_rules = "wts,boost,carry,gdkp,rmt,продам,бустер,золото"
 addon.db.language_detect_enabled = true
-addon.db.language_detect_keywords = true
-addon.db.language_detect_scripts = true
-addon.db.language_detect_rules = "eng only,rus only,тільки укр"
 for _, d in ipairs(addon.LANGUAGE_SCRIPT_DETECTORS) do addon.db[d.key] = true end
 addon:RebuildCaches()
 
