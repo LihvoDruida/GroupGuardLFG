@@ -99,11 +99,6 @@ local function GetResultIDFromRow(frame)
   return nil
 end
 
-local function EnumerateScrollBoxFrames(sb)
-  if addon and addon.SafeEnumerateScrollBoxFrames then return addon:SafeEnumerateScrollBoxFrames(sb) end
-  return nil
-end
-
 local function ColorizeClass(classFile, text)
   text = text or classFile or "?"
   if type(classFile) ~= "string" then return text end
@@ -372,12 +367,15 @@ function addon:LFG_AppendSearchInsightTooltip(tooltip, resultID)
     tooltip:AddLine("• " .. self:Tr("LFG_INSIGHTS_PLAYSTYLE", insight.playstyleText), 0.82, 0.82, 0.82, true)
   end
 
-  if insight.playerLevel and insight.playerLevel > 0 then
+  -- The Forever tooltip already lists level, activities and composition.
+  local forever = self:IsForeverClient()
+
+  if not forever and insight.playerLevel and insight.playerLevel > 0 then
     ensureHeader()
     tooltip:AddLine("• " .. self:Tr("LFG_INSIGHTS_PLAYER_LEVEL", insight.playerLevel), 0.82, 0.82, 0.82, true)
   end
 
-  if insight.activityName then
+  if not forever and insight.activityName then
     ensureHeader()
     tooltip:AddLine("• " .. self:Tr("LFG_INSIGHTS_ACTIVITY", insight.activityName), 0.82, 0.82, 0.82, true)
   end
@@ -387,7 +385,9 @@ function addon:LFG_AppendSearchInsightTooltip(tooltip, resultID)
     tooltip:AddLine("• " .. self:Tr("LFG_INSIGHTS_SUGGESTED_LEVEL", insight.suggestedLevel), 0.82, 0.82, 0.82, true)
   end
 
-  if HasAnyRoleCounts(insight.roleCounts) then
+  if forever then
+    -- nothing to add
+  elseif HasAnyRoleCounts(insight.roleCounts) then
     ensureHeader()
     tooltip:AddLine("• " .. self:Tr("LFG_INSIGHTS_COMP", insight.roleCounts.TANK or 0, insight.roleCounts.HEALER or 0, insight.roleCounts.DAMAGER or 0), 0.95, 0.88, 0.62, true)
   elseif insight.numMembers and insight.numMembers > 0 then
@@ -431,6 +431,9 @@ function addon:LFG_RefreshCurrentSearchTooltip(resultID)
   local tooltip = self._lfgCurrentSearchTooltip
   if not tooltip or not tooltip.IsShown or not tooltip:IsShown() then return false end
   if tooltip.ClearLines then tooltip:ClearLines() end
+  -- The lines are gone, so the "already added a moment ago" guards must go too;
+  -- otherwise two quick updates left the tooltip without GroupGuard's part.
+  tooltip._ggLastResultID, tooltip._ggInsightResultID, tooltip._ggRealmResultID = nil, nil, nil
   if type(LFGListUtil_SetSearchEntryTooltip) == "function" then
     return pcall(LFGListUtil_SetSearchEntryTooltip, tooltip, resultID)
   end
@@ -520,10 +523,8 @@ function addon:LFG_InitEnhancements()
 end
 
 function addon:LFG_PrintVisibleSearchStats()
-  local sp = self.GetLFGSearchFrame and self:GetLFGSearchFrame() or (LFGListFrame and LFGListFrame.SearchPanel)
-  local sb = sp and sp.ScrollBox
-  local frames = EnumerateScrollBoxFrames(sb)
-  if not frames then
+  local frames = self:LFG_GetVisibleSearchRows()
+  if #frames == 0 then
     print((self.printPrefix or "GroupGuard LFG:"), self:Tr("LFG_STATS_NO_RESULTS"))
     return
   end
@@ -533,13 +534,10 @@ function addon:LFG_PrintVisibleSearchStats()
     local rid = GetResultIDFromRow(row)
     if rid then
       total = total + 1
-      local isFlagged = self.EvaluateSearchResultFlag and self:EvaluateSearchResultFlag(rid)
-      if isFlagged then
-        flagged = flagged + 1
-      elseif self.LFG_EvaluateSearchResultSocial then
-        local mode = self:LFG_EvaluateSearchResultSocial(rid)
-        if mode == "FRIEND" then friend = friend + 1 elseif mode == "GUILD" then guild = guild + 1 end
-      end
+      local mode = self:LFG_GetSearchResultVerdict(rid)
+      if mode == "FLAG" then flagged = flagged + 1
+      elseif mode == "FRIEND" then friend = friend + 1
+      elseif mode == "GUILD" then guild = guild + 1 end
     end
   end
 

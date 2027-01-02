@@ -430,6 +430,40 @@ local function DisplayCounts(id, kind, members)
   return counts
 end
 
+-- Rule and social marks on our own rows. The textures belong to rows created by
+-- this view; Blizzard's list and its recycled rows are never decorated.
+local verdictMarks = setmetatable({}, { __mode = "k" })
+
+local function PaintVerdict(row, resultID)
+  local mode
+  if resultID and addon.db and addon.db.lfg_highlight and addon.LFG_GetSearchResultVerdict then
+    mode = addon:LFG_GetSearchResultVerdict(resultID)
+  end
+  local mark = verdictMarks[row]
+  if not mode then
+    if mark then mark.fill:Hide(); mark.edge:Hide() end
+    return
+  end
+  if not mark then
+    -- Above the row background (sublevel 0), below its text, icons, selection.
+    mark = { fill = row:CreateTexture(nil, "BACKGROUND", nil, 2), edge = row:CreateTexture(nil, "BACKGROUND", nil, 3) }
+    mark.fill:SetPoint("TOPLEFT", row, "TOPLEFT", 3, -2)
+    mark.fill:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -3, 0)
+    mark.edge:SetPoint("TOPLEFT", row, "TOPLEFT", 3, -2)
+    mark.edge:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 3, 0)
+    mark.edge:SetWidth(3)
+    verdictMarks[row] = mark
+  end
+  local colors = addon.LFG_HIGHLIGHT_COLORS
+  local c = colors[mode] or colors.FLAG
+  mark.fill:SetColorTexture(c[1], c[2], c[3], 0.35)
+  mark.edge:SetColorTexture(c[5], c[6], c[7], 0.95)
+  mark.fill:Show(); mark.edge:Show()
+end
+
+-- A mark is decoration: its failure must not take the results list down.
+local PaintVerdictSafely = addon:WrapHookCallback(PaintVerdict, "forever_row_mark")
+
 -- Geometry, fonts, atlases and child layouts come from the actual loaded
 -- game template. This renderer changes content only, and guards every metric.
 function addon:ForeverBrowse_RenderRow(row, node)
@@ -539,6 +573,7 @@ function addon:ForeverBrowse_RenderRow(row, node)
     LFGBrowseGroupDataDisplay_Update(display, displayType, maximum or 5, counts,
       info.isDelisted == true, solo, roles, info.comment or "", info.hasSelf == true)
   end
+  PaintVerdictSafely(row, data.resultID)
   self:ForeverBrowse_SetRowSelection(row, data.resultID == self._ggForeverBrowseView.selectedResultID)
 end
 

@@ -55,7 +55,7 @@ local function GetTooltip()
     Font(f, "VoiceChat", "GameFontNormal"):SetPoint("TOPLEFT", f.MemberCount, "BOTTOMLEFT", 0, -8)
   end
   Font(f, "CompletedEncounterHeader", "GameFontNormal", LFG_LIST_BOSSES_DEFEATED)
-  f.members, f.activities, f.encounters = {}, {}, {}
+  f.members, f.activities, f.encounters, f.details = {}, {}, {}, {}
   addon._ggForeverNativeTooltip = f
   return f
 end
@@ -87,6 +87,51 @@ local function Member(frame, info, solo)
   return Metric(frame.Name, "GetWidth", 160), Metric(frame.Level, "GetWidth", 40) + 4 + roleWidth
 end
 
+-- The shared GroupGuard sections (marks with reasons, extra details) are written
+-- for GameTooltip. Collect their lines through the same small interface instead
+-- of duplicating the texts and settings checks here.
+local function CollectDetails(f, id)
+  local sink = { lines = {} }
+  function sink:AddLine(text, r, g, b)
+    self.lines[#self.lines + 1] = { text = text, r = r or 1, g = g or 0.82, b = b or 0 }
+  end
+  function sink:Show() end
+  -- Lets the Shift refresh find out whether this listing is still displayed.
+  function sink:IsShown() return f:IsShown() and f.resultID == id end
+  for _, method in ipairs({ "LFG_AddSearchTooltip", "LFG_AppendSearchInsightTooltip" }) do
+    if addon[method] then addon:WrapHookCallback(addon[method], "forever_tooltip:" .. method)(addon, sink, id) end
+  end
+  return sink.lines
+end
+
+-- Returns the height added below `anchor`. The width is fixed before the text
+-- is measured, because wrapped lines depend on it.
+local function RenderDetails(f, anchor, lines, width)
+  local height, gap, used = 0, 8, 0
+  for _, line in ipairs(lines) do
+    if line.text == " " then
+      gap = 8
+    else
+      used = used + 1
+      local region = f.details[used]
+      if not region then
+        region = Font(f, "Detail" .. used, "GameFontHighlightSmall")
+        region:SetJustifyH("LEFT")
+        region:SetWordWrap(true)
+        f.details[used] = region
+      end
+      region:ClearAllPoints()
+      region:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -gap)
+      region:SetWidth(width)
+      Text(region, line.text, line)
+      region:Show()
+      height = height + gap + Metric(region, "GetHeight", 14)
+      anchor, gap = region, 2
+    end
+  end
+  return height
+end
+
 function addon:ForeverTooltip_Show(row)
   local id = row.resultID
   if not id then self:ForeverTooltip_Hide(row); return end
@@ -94,9 +139,9 @@ function addon:ForeverTooltip_Show(row)
   local info = self:LFG_API_GetSearchResultInfo(id)
   if not info or not info.numMembers then self:ForeverTooltip_Hide(row); return end
   local f = GetTooltip()
-  f.ownerRow = row
+  f.ownerRow, f.resultID = row, id
   if self._ggForeverBrowseView then self._ggForeverBrowseView.tooltipRow = row end
-  for _, pool in ipairs({ f.members, f.activities, f.encounters }) do for _, region in ipairs(pool) do region:Hide() end end
+  for _, pool in ipairs({ f.members, f.activities, f.encounters, f.details }) do for _, region in ipairs(pool) do region:Hide() end end
   f:ClearAllPoints()
   f:SetPoint("TOPLEFT", row, "TOPRIGHT", 8, 38)
   f.Delisted:SetShown(info.isDelisted == true)
@@ -203,7 +248,7 @@ function addon:ForeverTooltip_Show(row)
     if header then local c = matched and BRIGHTBLUE_FONT_COLOR or GRAY_FONT_COLOR; header:SetTextColor(c.r, c.g, c.b) end
   end
   f.CompletedEncounterHeader:Hide()
-  local encounterCount = 0
+  local encounterCount, lastEncounter = 0, nil
   if #info.activityIDs == 1 and lastActivity and C_LFGList and type(C_LFGList.GetSearchResultEncounterInfo) == "function" then
     local ok, encounters = pcall(C_LFGList.GetSearchResultEncounterInfo, id)
     if ok and self:SafeCanAccessTable(encounters) then
@@ -215,13 +260,16 @@ function addon:ForeverTooltip_Show(row)
           local line = f.encounters[encounterCount]
           if not line then line = f:CreateFontString(nil, "ARTWORK", "LFGBrowseSearchEntryTooltipCompletedEncounterTemplate"); f.encounters[encounterCount] = line end
           line:ClearAllPoints(); line:SetPoint("TOPLEFT", previous, "BOTTOMLEFT", 0, 0)
-          Text(line, name, RED_FONT_COLOR); line:Show(); previous = line
+          Text(line, name, RED_FONT_COLOR); line:Show(); previous, lastEncounter = line, line
         end
       end
       if encounterCount > 0 then f.CompletedEncounterHeader:SetPoint("TOPLEFT", lastActivity, "BOTTOMLEFT", 0, -8); f.CompletedEncounterHeader:Show() end
     end
   end
-  f:SetWidth(math.max(200, maxWidth + 22))
+  local details = CollectDetails(f, id)
+  local width = math.max(#details > 0 and 260 or 200, maxWidth + 22)
+  f:SetWidth(width)
+  local detailsHeight = RenderDetails(f, lastEncounter or lastActivity or anchor, details, width - 22)
   local height = 40 + Metric(f.Leader, "GetHeight", 14) + memberCount * 14 + Metric(f.MemberCount, "GetHeight", 14)
   if info.isDelisted then height = height + Metric(f.Delisted, "GetHeight", 14) + 8 end
   if friendly then height = height + Metric(f.NewPlayerFriendlyText, "GetHeight", 14) + 8 end
@@ -230,6 +278,6 @@ function addon:ForeverTooltip_Show(row)
   for index = 1, lineCount do height = height + Metric(f.activities[index], "GetHeight", 14) end
   height = height + 6 * math.max(0, #order - 1)
   if encounterCount > 0 then height = height + Metric(f.CompletedEncounterHeader, "GetHeight", 14) + 8 + encounterCount * 14 end
-  f:SetHeight(height)
+  f:SetHeight(height + detailsHeight)
   f:Show()
 end

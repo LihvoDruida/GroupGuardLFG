@@ -74,8 +74,7 @@ check("unrelated native filter settings are preserved", saved.difficultyMythicPl
 check("native result data is never rewritten", LFGListFrame.SearchPanel.results == nativeResults and LFGListFrame.SearchPanel.totalResults == 3)
 check("addon code never rebuilds the native result list", updateCalls == 0, updateCalls)
 
-addon:LFGFilters_FilterFrameResults(LFGListFrame.SearchPanel)
-check("legacy filter entry point is a no-op on retail", LFGListFrame.SearchPanel.results == nativeResults and updateCalls == 0)
+check("the entry point that rewrote native results is gone", addon.LFGFilters_FilterFrameResults == nil)
 
 -- The player set "needs healer" themselves in Blizzard's Filter menu.
 saved.needsHealer = true

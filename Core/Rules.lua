@@ -265,6 +265,11 @@ function addon:GetFlagReason(text)
   -- Етап 1: секретний текст не можна ні порівнювати, ні робити ключем кешу.
   if not CanAccess(text) then return false, nil end
 
+  -- Titles and comments arrive as Kstrings ("|Kq12|k"): an opaque token that
+  -- only the client can render. Matching a rule against the token itself would
+  -- flag listings at random (a rule "12" matches the example), so drop it.
+  if type(text) == "string" and text:find("|K", 1, true) then text = text:gsub("|K.-|k", "") end
+
   -- Етап 2: готовий вердикт із кешу.
   local memoKey = type(text) == "string" and text ~= "" and text or nil
   if memoKey then
