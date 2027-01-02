@@ -179,6 +179,7 @@ local function ResumeAfterBusy()
     addon._raidAssistQueued = false
     SafeInit("raid_assist", "ScheduleRaidAssist", 0, "resume")
   end
+  if addon._socialPending then addon:RunDebounced("social_refresh", 0.1, addon.RefreshSocial) end
   -- Етап 2: склад — лише якщо він змінювався, інакше достатньо повернути мітки.
   if addon._groupDirty or addon._leavePromptAuto then
     addon:RequestGroupRefresh(0)
@@ -346,6 +347,36 @@ function addon:ApplySettingsState(reason)
   if self.RequestLFGRefresh then self:RequestLFGRefresh(nil, true, true) end
   if self.ScheduleRaidAssist then self:ScheduleRaidAssist(0, reason or "settings") end
 end
+
+-- Friend and guild events come in bursts; one rebuild per burst, and the rest of
+-- the addon reacts only if the list really changed.
+local SOCIAL_EVENTS = {
+  GUILD_ROSTER_UPDATE = "guild", GUILD_RANKS_UPDATE = "guild", PLAYER_GUILD_UPDATE = "guild",
+  FRIENDLIST_UPDATE = "friends", BN_FRIEND_ACCOUNT_ONLINE = "friends", BN_FRIEND_ACCOUNT_OFFLINE = "friends",
+  BN_FRIEND_INFO_CHANGED = "friends", BN_CONNECTED = "friends",
+}
+local socialDirty = {}
+
+local function RefreshSocial()
+  if addon:IsBusyNow() then addon._socialPending = true; return end
+  addon._socialPending = false
+  local changed = false
+  for _, kind in ipairs({ "friends", "guild" }) do
+    if socialDirty[kind] then
+      socialDirty[kind] = nil
+      changed = addon:RefreshSocialCache(kind) or changed
+    end
+  end
+  if not changed then return end
+  addon:LFG_ClearApplicantCaches()
+  addon:LFG_ClearSearchCaches()
+  addon:RequestGroupRefresh()
+  addon:RequestLFGRefresh(nil, true, true)
+  if addon.PugWindow and addon.PugWindow:IsShown() then addon:RefreshPugWindow() end
+  if addon.ScheduleRaidAssist then addon:ScheduleRaidAssist(0.03, "social") end
+end
+
+addon.RefreshSocial = RefreshSocial
 
 -- Identifies the current instance so that area changes inside it are ignored.
 local lastInstanceKey
@@ -579,30 +610,16 @@ local function OnEvent(self, event, arg1, ...)
     end
     addon:RequestLFGRefresh(nil, true, true)
 
-  elseif event == "UNIT_NAME_UPDATE"
-      or event == "UNIT_CONNECTION"
-      or event == "GUILD_ROSTER_UPDATE"
-      or event == "GUILD_RANKS_UPDATE"
-      or event == "PLAYER_GUILD_UPDATE"
-      or event == "FRIENDLIST_UPDATE"
-      or event == "BN_FRIEND_ACCOUNT_ONLINE"
-      or event == "BN_FRIEND_ACCOUNT_OFFLINE"
-      or event == "BN_FRIEND_INFO_CHANGED"
-      or event == "BN_CONNECTED" then
-    -- Marked stale rather than rebuilt: these events arrive in bursts, and the
-    -- caches rebuild themselves on the next lookup.
-    if addon.InvalidateSocialCaches then
-      addon:InvalidateSocialCaches()
-    else
-      if addon.RebuildFriendCache then addon:RebuildFriendCache(true) end
-      if addon.RebuildGuildCache then addon:RebuildGuildCache(true) end
-    end
-    if addon.LFG_ClearApplicantCaches then addon:LFG_ClearApplicantCaches() else addon._lfgFlagCache = {} end
-    if addon.LFG_ClearSearchCaches then addon:LFG_ClearSearchCaches() else addon._lfgResultFlagCache = {} end
+  elseif event == "UNIT_NAME_UPDATE" or event == "UNIT_CONNECTION" then
+    -- A member's name loaded or their connection changed. Friends, guild and LFG
+    -- data have nothing to do with it, so their caches stay.
     addon:RequestGroupRefresh()
-    addon:RequestLFGRefresh(nil, true, true)
-    if addon.PugWindow and addon.PugWindow:IsShown() and addon.RefreshPugWindow then addon:RefreshPugWindow() end
+    if addon.PugWindow and addon.PugWindow:IsShown() then addon:RefreshPugWindow() end
     if addon.ScheduleRaidAssist then addon:ScheduleRaidAssist(0.03, event) end
+
+  elseif SOCIAL_EVENTS[event] then
+    socialDirty[SOCIAL_EVENTS[event]] = true
+    addon:RunDebounced("social_refresh", 0.5, RefreshSocial)
   end
 end
 

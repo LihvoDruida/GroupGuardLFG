@@ -1218,11 +1218,10 @@ end
 
 local function PrintPerfInfo()
   local dump = addon.LFG_API_DebugDump and addon:LFG_API_DebugDump() or { buckets = 0, entries = 0 }
-  local inspectCache = 0
-  if type(addon._pugIlvlCache) == "table" then for _ in pairs(addon._pugIlvlCache) do inspectCache = inspectCache + 1 end end
   print(addon:Tr("CMD_DEBUG_TITLE"))
   print(addon:Tr("CMD_LFG_FRAME_STATE", "LFG API cache", tostring(dump.buckets) .. " buckets / " .. tostring(dump.entries) .. " entries"))
-  print(addon:Tr("CMD_LFG_FRAME_STATE", "PUG inspect cache", tostring(inspectCache)))
+  local inspect = addon:GetInspectStats()
+  print(addon:Tr("CMD_LFG_FRAME_STATE", "item levels", inspect.known .. " known / " .. inspect.queued .. " queued / gap " .. string.format("%.1f", inspect.gap) .. " s"))
   print(addon:Tr("CMD_LFG_FRAME_STATE", "last inspect request", tostring(addon._lastPugInspectRequest or 0)))
 
   -- The rule memo is the single biggest performance lever: a warm memo turns

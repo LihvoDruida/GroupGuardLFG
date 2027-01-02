@@ -37,123 +37,11 @@ local function SafeText(value, fallback)
   return fallback or "—"
 end
 
-local function SafeGetTime()
-  if GetTime then
-    local ok, value = pcall(GetTime)
-    if ok and type(value) == "number" then return value end
-  end
-  return 0
-end
-
-local function SafeUnitGUID(unit)
-  local Safe = addon and addon.Safe
-  if Safe and Safe.UnitGUID then return Safe.UnitGUID(unit) end
-  if UnitGUID then
-    local ok, guid = pcall(UnitGUID, unit)
-    if ok and CanReadValue(guid) and type(guid) == "string" and guid ~= "" then return guid end
-  end
-  return nil
-end
-
-local function ReadInspectItemLevel(unit)
-  local value
-  local Safe = addon and addon.Safe
-  if C_PaperDollInfo and type(C_PaperDollInfo.GetInspectItemLevel) == "function" then
-    local ok, result = pcall(C_PaperDollInfo.GetInspectItemLevel, unit)
-    if ok then value = Safe and Safe.Number and Safe.Number(result, nil) or nil end
-  end
-  if (not value or value <= 0) and type(GetInspectItemLevel) == "function" then
-    local ok, result = pcall(GetInspectItemLevel, unit)
-    if ok then value = Safe and Safe.Number and Safe.Number(result, nil) or nil end
-  end
-  if value and value > 0 then return math.floor(value + 0.5) end
-  return nil
-end
-
-local function CanRequestInspect(unit)
-  if not unit then return false end
-  local Safe = addon and addon.Safe
-  if Safe and Safe.InCombatLockdown and Safe.InCombatLockdown() then return false end
-  if Safe and Safe.UnitAffectingCombat and Safe.UnitAffectingCombat("player") then return false end
-  if Safe and Safe.CanInspect and not Safe.CanInspect(unit) then return false end
-  -- A background inspect would replace the player shown in an open inspect window.
-  if InspectFrame and InspectFrame.IsShown and InspectFrame:IsShown() then return false end
-  return type(NotifyInspect) == "function"
-end
-
 local function FormatItemLevel(value, pending)
   value = tonumber(value)
   if value and value > 0 then return tostring(math.floor(value + 0.5)) end
   if pending then return "…" end
   return "—"
-end
-
-function addon:GetPugItemLevel(unit, fullName)
-  self._pugIlvlCache = self._pugIlvlCache or {}
-  local key = fullName or unit
-  local guid = SafeUnitGUID(unit)
-  local cache = key and self._pugIlvlCache[key] or nil
-  local now = SafeGetTime()
-
-  if cache and cache.itemLevel and (now - (cache.time or 0)) < 900 then
-    return cache.itemLevel, false
-  end
-
-  local live = ReadInspectItemLevel(unit)
-  if live and key then
-    self._pugIlvlCache[key] = { itemLevel = live, guid = guid, time = now }
-    return live, false
-  end
-
-  if not key or not CanRequestInspect(unit) then
-    return cache and cache.itemLevel or nil, false
-  end
-
-  cache = cache or {}
-  local requestedAt = tonumber(cache.requestedAt or 0) or 0
-  if (now - requestedAt) > 20 and (now - (self._lastPugInspectRequest or 0)) > 1.5 then
-    cache.requestedAt = now
-    cache.guid = guid
-    self._pugIlvlCache[key] = cache
-    self._lastPugInspectRequest = now
-    pcall(NotifyInspect, unit)
-    return nil, true
-  end
-
-  return cache.itemLevel, true
-end
-
-local function EnsurePugInspectEvents()
-  if addon._pugInspectFrame then return end
-  local frame = CreateFrame("Frame")
-  frame:RegisterEvent("INSPECT_READY")
-  frame:SetScript("OnEvent", function(_, _, guid)
-    -- The GUID can be secret in 12.x; comparing it unguarded is an error.
-    guid = addon:SafeText(guid)
-    if not guid or not addon._pugIlvlCache then return end
-    for i = 1, SafeGroupCount() do
-      local unit = "raid" .. i
-      local unitGuid = SafeUnitGUID(unit)
-      if unitGuid and unitGuid == guid then
-        local fullName = FullNameFromUnit(unit)
-        local ilvl = ReadInspectItemLevel(unit)
-        if fullName and ilvl then
-          addon._pugIlvlCache[fullName] = { itemLevel = ilvl, guid = guid, time = SafeGetTime() }
-          if addon.PugWindow and addon.PugWindow:IsShown() and addon.RefreshPugWindow then
-            if C_Timer and C_Timer.After then
-              C_Timer.After(0.05, function()
-                if addon.PugWindow and addon.PugWindow:IsShown() then addon:RefreshPugWindow() end
-              end)
-            else
-              addon:RefreshPugWindow()
-            end
-          end
-        end
-        break
-      end
-    end
-  end)
-  addon._pugInspectFrame = frame
 end
 
 function addon:CanManagePugRemoval()
@@ -382,7 +270,6 @@ end
 
 function addon:CreatePugWindow()
   if self.PugWindow then return self.PugWindow end
-  EnsurePugInspectEvents()
 
   local f = CreateFrame("Frame", "GroupGuardLFG_PugWindow", UIParent, "BasicFrameTemplateWithInset")
   f:SetSize(700, 455)
@@ -517,8 +404,9 @@ function addon:RefreshPugWindow()
   f.child:SetWidth(PUG_COL.ROW_W)
   f.child:SetHeight(math.max(260, #pugs * 26))
 
+  local missingLevels = false
   for i, pug in ipairs(pugs) do
-    if pug.itemLevelPending then refreshLater = true end
+    if not pug.itemLevel then missingLevels = true end
     local row = f.rows[i]
     if not row then
       row = CreateRow(f.child, i)
@@ -557,11 +445,10 @@ function addon:RefreshPugWindow()
     row:Show()
   end
 
-  -- Inspects go out one at a time, 1.5 s apart. The refresh after INSPECT_READY
-  -- comes sooner than that, so without this pass only the first player ever got
-  -- an item level and the rest stayed on "…".
-  if refreshLater and C_Timer and C_Timer.After and self.RunDebounced then
-    self:RunDebounced("pug_inspect_next", 1.6, function()
+  -- InspectQueue refreshes the window as item levels arrive. This slower pass is
+  -- for what has no event: names still loading, players coming back into range.
+  if (refreshLater or missingLevels) and C_Timer and C_Timer.After then
+    self:RunDebounced("pug_window_retry", refreshLater and 1.5 or 5, function()
       if addon.PugWindow and addon.PugWindow:IsShown() then addon:RefreshPugWindow() end
     end)
   end
@@ -569,8 +456,9 @@ end
 
 function addon:ShowPugWindow()
   local f = self.PugWindow or self:CreatePugWindow()
-  self:RefreshPugWindow()
+  -- Shown first: the inspect queue only works for a visible window.
   f:Show()
+  self:RefreshPugWindow()
 end
 
 function addon:TogglePugWindow()

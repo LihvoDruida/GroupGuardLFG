@@ -42,6 +42,7 @@ Modules\LFGAdvisor.lua
 Modules\ApplicantEnhancements.lua
 Modules\GroupActions.lua
 Modules\RaidAssist.lua
+Modules\InspectQueue.lua
 Modules\PugDetector.lua
 Modules\RaidManagerButtons.lua
 Modules\DeathGuard.lua
