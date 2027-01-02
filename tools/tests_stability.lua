@@ -237,6 +237,8 @@ check("ключове слово RL не збігається всередині
 print_orig("\n--- Оновлення LFG ---")
 local reached = false
 addon.LFG_HookSearchPanel = function() error("broken step") end
+-- The mock frame answers every key, so Lua 5.4 ipairs would never end in the filter panel.
+addon.LFGFilters_HookFrames = function() end
 addon.LFG_ScanApplicants = function() reached = true end
 addon._lfgRefreshPending = false
 addon:RequestLFGRefresh(nil, true, true)
