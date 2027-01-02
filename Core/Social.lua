@@ -457,14 +457,34 @@ end
 -- friend per game account) and the whole guild roster, often several times a
 -- second, to produce the same table. Marking the caches stale collapses a burst
 -- of events into a single rebuild on the next actual lookup.
-function addon:InvalidateSocialCaches()
+-- kind: "friends", "guild" or nil for both.
+function addon:InvalidateSocialCaches(kind)
   -- Zeroing the timestamp would NOT work: GetTime() is seconds since login, so
   -- during the first 15s the TTL check still passes and the stale cache is kept.
   -- Dropping the table itself is unambiguous.
-  self._friendCache = nil
-  self._friendCacheBuiltAt = 0
-  self._guildCache = nil
-  self._guildCacheBuiltAt = 0
+  if kind ~= "guild" then self._friendCache, self._friendCacheBuiltAt = nil, 0 end
+  if kind ~= "friends" then self._guildCache, self._guildCacheBuiltAt = nil, 0 end
+end
+
+local function SameEntries(a, b)
+  if type(a) ~= "table" or type(b) ~= "table" then return false end
+  for key, value in pairs(a) do if b[key] ~= value then return false end end
+  for key in pairs(b) do if a[key] == nil then return false end end
+  return true
+end
+
+-- Rebuild one list and report whether anybody was added, removed or changed
+-- rank. Friends going AFK or changing zone fire the same events as a new friend,
+-- and each of them used to throw away every LFG verdict.
+function addon:RefreshSocialCache(kind)
+  local friends, guild, ranks = self._friendCache, self._guildCache, self._guildRankIndexCache
+  self:InvalidateSocialCaches(kind)
+  if kind == "friends" then
+    self:RebuildFriendCache(true)
+    return not SameEntries(friends, self._friendCache)
+  end
+  self:RebuildGuildCache(true)
+  return not (SameEntries(guild, self._guildCache) and SameEntries(ranks, self._guildRankIndexCache))
 end
 
 function addon:IsGuildUnit(unit, guildName)

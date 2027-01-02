@@ -279,6 +279,7 @@
       "IsInRaid",
       "Settings",
       "_G",
+      "ipairs",
       "pcall",
       "print",
       "tonumber",
@@ -505,6 +506,24 @@
     ],
     "writes": []
   },
+  "Modules/InspectQueue.lua": {
+    "reads": [
+      "C_PaperDollInfo",
+      "C_Timer",
+      "CreateFrame",
+      "GetInspectItemLevel",
+      "GetTime",
+      "InspectFrame",
+      "NotifyInspect",
+      "ipairs",
+      "math",
+      "pcall",
+      "table",
+      "type",
+      "unpack"
+    ],
+    "writes": []
+  },
   "Modules/LFG.lua": {
     "reads": [
       "C_AddOns",
@@ -620,22 +639,16 @@
   "Modules/PugDetector.lua": {
     "reads": [
       "CLOSE",
-      "C_PaperDollInfo",
       "C_PartyInfo",
       "C_Timer",
       "CreateFrame",
       "GameTooltip",
-      "GetInspectItemLevel",
       "GetNumGroupMembers",
-      "GetTime",
-      "InspectFrame",
       "IsInRaid",
-      "NotifyInspect",
       "RAID_CLASS_COLORS",
       "SlashCmdList",
       "UIParent",
       "UninviteUnit",
-      "UnitGUID",
       "ipairs",
       "math",
       "pcall",

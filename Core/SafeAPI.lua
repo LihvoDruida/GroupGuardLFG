@@ -1105,7 +1105,9 @@ function addon:LFG_API_GetApplicantMemberInfo(applicantID, memberIndex)
   local key = tostring(applicantID) .. ":" .. tostring(memberIndex)
   local hit, value = CacheGet(self, "memberInfo", key)
   if hit then return value end
-  return CacheSet(self, "memberInfo", key, _rawGetApplicantMemberInfo(self, applicantID, memberIndex), 0.65)
+  local member = _rawGetApplicantMemberInfo(self, applicantID, memberIndex)
+  if member and self.RememberApplicantItemLevel then self:RememberApplicantItemLevel(member.name, member.itemLevel) end
+  return CacheSet(self, "memberInfo", key, member, 0.65)
 end
 
 local _rawGetActiveEntryInfo = addon.LFG_API_GetActiveEntryInfo
