@@ -286,6 +286,12 @@ local function IsDungeonActivity(activityID, entry)
   return ActivityTextLooksLikeDungeon(text)
 end
 
+-- Blizzard defines a constant for dungeons (2) but none for raids (3), so the
+-- category check never matched and raids were recognized only by their text.
+local function RaidCategoryID()
+  return GROUP_FINDER_CATEGORY_ID_RAIDS or 3
+end
+
 local function IsRaidActivity(activityID, entry)
   -- Prefer Blizzard's current activity metadata over the static Raider.IO map.  The
   -- map can go stale between seasons/PTR builds and previously caused Mythic+
@@ -295,7 +301,7 @@ local function IsRaidActivity(activityID, entry)
   local cat = GetActivityCategoryID(activityID, entry)
   if IsDungeonActivity(activityID, entry) then return false end
   if type(info) == "table" and SafeBool(info.isCurrentRaidActivity) then return true end
-  if cat ~= nil and GROUP_FINDER_CATEGORY_ID_RAIDS ~= nil and cat == GROUP_FINDER_CATEGORY_ID_RAIDS then return true end
+  if cat ~= nil and cat == RaidCategoryID() then return true end
   local text = info and (SafeText(info.fullName) or SafeText(info.shortName) or SafeText(info.name))
   if ActivityTextLooksLikeRaid(text) then return true end
   return activityID ~= nil and RAID_ACTIVITY_MAP[activityID] ~= nil
@@ -501,7 +507,9 @@ end
 local function GetApplicantIDFromRow(frame)
   local Safe = addon and addon.Safe
   if not (Safe and Safe.CanAccessObject and Safe.CanAccessObject(frame)) then return nil end
-  local keys = { "_ggLastApplicantID", "applicantID", "applicantId", "ApplicantID", "id", "ID" }
+  -- Blizzard's fields on the row and its parent win over our remembered ID,
+  -- which can be one repaint behind on a recycled row.
+  local keys = { "applicantID", "applicantId", "ApplicantID" }
   for i = 1, #keys do
     local id = SafeNumber(Safe.ObjectField and Safe.ObjectField(frame, keys[i]), nil)
     if id then return id end
@@ -511,12 +519,16 @@ local function GetApplicantIDFromRow(frame)
   if getParent then
     local okParent, parent = pcall(getParent, frame)
     if okParent and parent and Safe.CanAccessObject(parent) then
-      local parentKeys = { "applicantID", "applicantId", "ApplicantID", "_ggLastApplicantID" }
-      for i = 1, #parentKeys do
-        local id = SafeNumber(Safe.ObjectField(parent, parentKeys[i]), nil)
+      for i = 1, #keys do
+        local id = SafeNumber(Safe.ObjectField(parent, keys[i]), nil)
         if id then return id end
       end
     end
+  end
+
+  for _, key in ipairs({ "_ggLastApplicantID", "id", "ID" }) do
+    local id = SafeNumber(Safe.ObjectField(frame, key), nil)
+    if id then return id end
   end
 
   local ed = addon.SafeGetElementData and addon:SafeGetElementData(frame) or nil
@@ -1176,7 +1188,8 @@ end
 local function GetHeaderHeight(owner, fallback)
   if owner and type(owner.GetHeight) == "function" then
     local ok, h = pcall(owner.GetHeight, owner)
-    if ok and type(h) == "number" and h > 0 then return h end
+    h = ok and SafeNumber(h, nil) or nil
+    if h and h > 0 then return h end
   end
   return fallback or 18
 end
@@ -1709,7 +1722,9 @@ local function CleanupLegacyApplicantDecorations(frame)
   frame._ggOriginalRatingText = nil
   frame._ggRatingOverridden = nil
   frame._ggContextMetric = nil
-  frame._ggMetricToken = nil
+  -- Advance, never reset: a reset token restarts at 1 and matches the delayed
+  -- pass of the previous applicant, which then wrote its value on this row.
+  frame._ggMetricToken = (frame._ggMetricToken or 0) + 1
   frame._ggStockNameFS = nil
   frame._ggStockIlvlFS = nil
   frame._ggApplicantDetailParent = nil
@@ -1944,7 +1959,7 @@ local function BuildApplicantContextMetric(applicantID, memberIdx)
   if #activityIDs == 0 then
     local cat = SafeNumber(entry and entry.categoryID, nil)
     dungeonMode = cat ~= nil and GROUP_FINDER_CATEGORY_ID_DUNGEONS ~= nil and cat == GROUP_FINDER_CATEGORY_ID_DUNGEONS
-    raidMode = cat ~= nil and GROUP_FINDER_CATEGORY_ID_RAIDS ~= nil and cat == GROUP_FINDER_CATEGORY_ID_RAIDS
+    raidMode = cat ~= nil and cat == RaidCategoryID()
   else
     for _, activityID in ipairs(activityIDs) do
       if IsDungeonActivity(activityID, entry) then dungeonMode = true end
@@ -2074,6 +2089,28 @@ local function BuildMinimalTooltipLines(self, summary)
   return #lines > 0 and lines or nil
 end
 
+-- Why this application is marked. Blizzard's member frames cover the row, so
+-- the member tooltip is where the player actually looks.
+local function BuildVerdictLines(self, appID)
+  if not self.EvaluateApplicantFlag then return nil end
+  local title, reasons, r, g, b
+  if self:EvaluateApplicantFlag(appID) then
+    title, reasons = self:Tr("TOOLTIP_MARKED"), self._lfgFlagReasons and self._lfgFlagReasons[appID]
+    r, g, b = 1.0, 0.45, 0.35
+  else
+    local mode = self.LFG_EvaluateApplicantSocial and self:LFG_EvaluateApplicantSocial(appID)
+    if not mode then return nil end
+    title = self:Tr(mode == "FRIEND" and "TOOLTIP_FRIEND_APP" or "TOOLTIP_GUILD_APP")
+    reasons = self._lfgSocialReasons and self._lfgSocialReasons[appID]
+    if mode == "FRIEND" then r, g, b = 0.35, 0.72, 1.0 else r, g, b = 0.35, 1.0, 0.48 end
+  end
+  local lines = { title }
+  if self.db.lfg_tooltip_reasons and type(reasons) == "table" then
+    for i = 1, math.min(#reasons, 4) do lines[#lines + 1] = "• " .. tostring(reasons[i]) end
+  end
+  return lines, r, g, b
+end
+
 local function RenderApplicantSummaryTooltip(self, row, appID)
   if not (self.db and self.db.lfg_tooltips and self.db.applicant_summary_tooltips) then return end
   if not row or not GameTooltip or not TooltipOwnerIs(row) then return end
@@ -2089,11 +2126,13 @@ local function RenderApplicantSummaryTooltip(self, row, appID)
 
   local summary = self:LFG_BuildApplicantSummary(appID)
   local lines = BuildMinimalTooltipLines(self, summary)
-  if not lines then return end
+  local verdict, vr, vg, vb = BuildVerdictLines(self, appID)
+  if not lines and not verdict then return end
 
   GameTooltip:AddLine(" ")
   AddTooltipDoubleLine("GroupGuard", self:Tr("APPLICANT_TOOLTIP_SUPPLEMENT"), 1.0, 0.82, 0.36, 0.70, 0.70, 0.70)
-  for _, line in ipairs(lines) do
+  for _, line in ipairs(verdict or {}) do AddTooltipLine(line, vr, vg, vb) end
+  for _, line in ipairs(lines or {}) do
     AddTooltipLine(line, 0.95, 0.88, 0.62)
   end
   GameTooltip:Show()

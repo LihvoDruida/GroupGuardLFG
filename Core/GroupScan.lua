@@ -63,6 +63,7 @@ function addon:CheckGroup()
     return false
   end
 
+  -- Етап 1: чи дозволено перевірку для поточного типу групи.
   if SafeIsInRaid() then
     if not (self.db and self.db.show_in_raid) then return false end
   elseif SafeIsInGroup() then
@@ -71,6 +72,7 @@ function addon:CheckGroup()
     return false
   end
 
+  -- Етап 2: межі складу.
   local inRaid = SafeIsInRaid()
   local unitPrefix = inRaid and "raid" or "party"
   -- GetNumGroupMembers includes the player in a party: party5 never exists.
@@ -78,6 +80,7 @@ function addon:CheckGroup()
   local num = math.max(0, math.min(inRaid and count or (count - 1), inRaid and 40 or 4))
   local sawNil = false
 
+  -- Етап 3: перший збіг за іменем або гільдією завершує перевірку.
   for i = 1, num do
     local unit = unitPrefix .. i
     local Safe = self.Safe
@@ -85,7 +88,9 @@ function addon:CheckGroup()
     if Safe and Safe.UnitFullName then fullName, name, server = Safe.UnitFullName(unit) end
     if not name then
       sawNil = true
-    else
+    -- raidN includes the player; their own name must never trigger a warning
+    -- or the automatic leave.
+    elseif not (Safe.UnitIsUnit and Safe.UnitIsUnit(unit, "player")) then
       local guild_name = nil
       if self.Safe and self.Safe.GuildName then
         guild_name = self.Safe.GuildName(unit)
@@ -107,6 +112,7 @@ function addon:CheckGroup()
     end
   end
 
+  -- Етап 4: сервер ще не віддав частину імен — потрібна повторна перевірка.
   if sawNil then
     self._needsRecheck = true
   end

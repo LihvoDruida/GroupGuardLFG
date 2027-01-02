@@ -35,12 +35,9 @@ local function PromoteAssistantCompat(fullName, shortName)
   return false
 end
 
-local function RaidAssistNameKey(name)
-  if addon and addon.NormalizeNameKey then return addon:NormalizeNameKey(name) end
-  if type(name) ~= "string" or name == "" then return nil end
-  local base = name:match("^([^-]+)") or name
-  return string.lower(base)
-end
+-- Roster events repeat faster than the server confirms a promotion. Without a
+-- pause every event re-sent the request and repeated the chat line.
+local PROMOTE_RETRY_SECONDS = 10
 
 local function UnitIsAssistantOrLeader(unit)
   if not unit then return false end
@@ -90,6 +87,7 @@ function addon:ApplyRaidAssistNow(reason)
   local promotedNames = {}
   self._raidAssistLastPromoted = self._raidAssistLastPromoted or {}
 
+  local now = GetTime and GetTime() or 0
   for i = 1, num do
     local unit = "raid" .. i
     local fullName, name
@@ -101,12 +99,14 @@ function addon:ApplyRaidAssistNow(reason)
         -- cached as Name-Realm only, and a bare name would also match a
         -- same-named local officer.
         local okGive, give = pcall(function() return self:ShouldGiveRaidAssist(fullName or name) end)
-        if okGive and give then
+        local key = addon:GetIdentityKey(fullName or name) or name
+        local last = self._raidAssistLastPromoted[key]
+        if okGive and give and not (last and now - last < PROMOTE_RETRY_SECONDS) then
           local okPromote = PromoteAssistantCompat(fullName, name)
           if okPromote then
             promoted = promoted + 1
             promotedNames[#promotedNames + 1] = name
-            self._raidAssistLastPromoted[RaidAssistNameKey(name) or name] = GetTime and GetTime() or 0
+            self._raidAssistLastPromoted[key] = now
           end
         end
       end

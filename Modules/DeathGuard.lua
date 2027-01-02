@@ -2,14 +2,17 @@ local addonName, addon = ...
 
 -- Raid-only guard for Blizzard's stock death dialog.
 --
--- StaticPopup buttons are shared by many Blizzard dialogs. DeathGuard therefore
--- never replaces the DEATH popup and never hooks Button:Enable/SetEnabled.
--- It only disables button1 while the active popup is exactly DEATH, the player
--- is in a raid, and the user-configured lock window is still active.
+-- StaticPopup buttons are shared by many Blizzard dialogs, and in the current
+-- clients (checked in 12.1.7, 12.2.0 and Forever 1.60.1 sources) the DEATH
+-- dialog itself calls Button1:SetEnabled() on EVERY frame. Disabling the
+-- button from here therefore cannot hold: Blizzard turns it back on a frame
+-- later, and each flip makes the dialog blank and rebuild its text.
 --
--- The Release Spirit button remains visible at all times. When the GroupGuard
--- lock expires we restore only a disabled state that DeathGuard itself created;
--- Blizzard-owned timers remain untouched.
+-- DeathGuard does not change the button at all. While the lock is active it
+-- lays its own mouse-blocking shade over Release Spirit. The button stays
+-- visible, Blizzard-owned timers stay untouched, and nothing can leak into the
+-- next dialog that reuses the same popup. The shade blocks mouse clicks; a
+-- gamepad binding that clicks the button directly is not intercepted.
 
 local DeathGuard = addon.DeathGuard or {}
 addon.DeathGuard = DeathGuard
@@ -23,7 +26,7 @@ local popupLabels = setmetatable({}, { __mode = "k" })
 local hookedPopups = setmetatable({}, { __mode = "k" })
 local popupElapsed = setmetatable({}, { __mode = "k" })
 local popupLockElapsed = setmetatable({}, { __mode = "k" })
-local buttonState = setmetatable({}, { __mode = "k" })
+local popupShades = setmetatable({}, { __mode = "k" })
 
 local function SafeObjectMethod(object, methodName)
   if addon.SafeObjectMethod then
@@ -48,14 +51,6 @@ local function IsShown(frame)
   if not method then return true end
   local ok, shown = pcall(method, frame)
   return ok and shown == true
-end
-
-local function IsEnabled(button)
-  local method = SafeObjectMethod(button, "IsEnabled")
-  if not method then return nil end
-  local ok, enabled = pcall(method, button)
-  if not ok then return nil end
-  return enabled == true
 end
 
 function DeathGuard:GetLockSeconds()
@@ -83,45 +78,58 @@ function DeathGuard:IsDeathPopup(popup)
   return which == "DEATH" and IsShown(popup)
 end
 
+-- 12.x and Forever expose GetButton1(); older clients keep a button1 field.
 function DeathGuard:GetReleaseButton(popup)
   if popup == nil then return nil end
+  local getter = SafeObjectMethod(popup, "GetButton1")
+  if getter then
+    local ok, button = pcall(getter, popup)
+    if ok and button then return button end
+  end
   return SafeField(popup, "button1")
 end
 
--- Disable only when the button is currently enabled. If Blizzard already owns
--- a disabled state (for example its own release timer), DeathGuard does not
--- claim that state and therefore will not enable it later.
-function DeathGuard:DisableReleaseButton(popup)
+function DeathGuard:BlockRelease(popup)
   if not self:IsRaidActive() or not self:IsDeathPopup(popup) then return false end
-
   local button = self:GetReleaseButton(popup)
   if not button then return false end
 
-  local enabled = IsEnabled(button)
-  if enabled ~= true then return false end
-
-  local disable = SafeObjectMethod(button, "Disable")
-  if not disable then return false end
-
-  local ok = pcall(disable, button)
-  if ok then
-    buttonState[button] = true
-    return true
+  local shade = popupShades[popup]
+  if not shade then
+    local ok, created = pcall(CreateFrame, "Frame", nil, popup)
+    if not ok or not created then return false end
+    shade = created
+    shade.ignoreInLayout = true
+    shade:EnableMouse(true)
+    local texture = shade:CreateTexture(nil, "OVERLAY")
+    texture:SetAllPoints()
+    texture:SetColorTexture(0, 0, 0, 0.6)
+    popupShades[popup] = shade
   end
-  return false
+  if shade:IsShown() and shade.ggButton == button then return true end
+
+  -- Popups are reused and re-laid out, so anchor anew on every activation.
+  shade.ggButton = button
+  shade:ClearAllPoints()
+  shade:SetAllPoints(button)
+  local getLevel = SafeObjectMethod(button, "GetFrameLevel")
+  local ok, level = false, nil
+  if getLevel then ok, level = pcall(getLevel, button) end
+  shade:SetFrameLevel((ok and addon:SafeNumber(level, nil) or 1) + 10)
+  shade:Show()
+  return true
 end
 
--- Restore only a state that DeathGuard itself disabled. This prevents shared
--- StaticPopup button1 from leaking a disabled state into Accept/OK dialogs and
--- avoids shortening a Blizzard-owned release timer.
-function DeathGuard:RestoreReleaseButton(popup)
-  local button = self:GetReleaseButton(popup)
-  if not button or buttonState[button] ~= true then return false end
+function DeathGuard:UnblockRelease(popup)
+  local shade = popupShades[popup]
+  if not shade or not shade:IsShown() then return false end
+  shade:Hide()
+  return true
+end
 
-  buttonState[button] = nil
-  local enable = SafeObjectMethod(button, "Enable")
-  if not enable then return false end
-  return pcall(enable, button)
+function DeathGuard:IsReleaseBlocked(popup)
+  local shade = popupShades[popup]
+  return shade ~= nil and shade:IsShown() == true
 end
 
 function DeathGuard:EnsureMessage(popup)
@@ -188,12 +196,12 @@ function DeathGuard:UpdateLockState(popup)
   -- A zero-second setting disables only GroupGuard's extra lock. Blizzard's
   -- own disabled state/timer remains exactly as the game set it.
   if not self:IsLockActive(popup) then
-    self:RestoreReleaseButton(popup)
+    self:UnblockRelease(popup)
     self:HideMessage(popup)
     return false
   end
 
-  self:DisableReleaseButton(popup)
+  if not self:BlockRelease(popup) then return false end
   self:EnsureMessage(popup)
   return true
 end
@@ -201,7 +209,7 @@ end
 function DeathGuard:CleanupPopup(popup)
   if popup == nil then return end
   self:HideMessage(popup)
-  self:RestoreReleaseButton(popup)
+  self:UnblockRelease(popup)
   popupElapsed[popup] = nil
   popupLockElapsed[popup] = nil
 end
@@ -225,9 +233,7 @@ function DeathGuard:HookPopup(popup)
     end
   end)
 
-  -- Blizzard may enable Release Spirit while our configurable lock is still
-  -- active. Polling only the active DEATH popup lets us re-disable it without
-  -- hooks on the shared button. Once the lock expires, we stop touching it.
+  -- Counts the lock down and lifts the shade when it expires.
   --
   -- The hooked popup is reused for every other dialog (invites, confirmations).
   -- A popup that is not tracked as a raid DEATH lock (CleanupPopup cleared it)
@@ -319,14 +325,15 @@ local function ScheduleRefresh()
 end
 
 if type(StaticPopup_Show) == "function" and type(hooksecurefunc) == "function" then
-  pcall(hooksecurefunc, "StaticPopup_Show", function(which)
+  pcall(hooksecurefunc, "StaticPopup_Show", addon:WrapHookCallback(function(which)
+    -- Other dialogs need no work here: a popup that leaves DEATH cleans itself
+    -- in OnHide/OnShow, and an unrelated dialog must not restart the timer of a
+    -- death popup that is still open.
     if which == "DEATH" then
       DeathGuard:Refresh()
       ScheduleRefresh()
-    else
-      DeathGuard:CleanupAllPopups()
     end
-  end)
+  end, "StaticPopup_Show:death"))
 end
 
 local eventFrame = CreateFrame and CreateFrame("Frame") or nil

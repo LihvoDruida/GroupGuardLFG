@@ -115,8 +115,10 @@ local function CanReadValue(value)
   return value ~= nil
 end
 
+-- `fallback` stays nil when omitted. It used to become 0, so every "no ID here"
+-- lookup returned the valid-looking ID 0 and the element-data and parent
+-- fallbacks below were never reached.
 local function SafeNumber(value, fallback)
-  fallback = fallback or 0
   if not CanReadValue(value) then return fallback end
 
   local valueType = type(value)
@@ -152,18 +154,22 @@ local function ResolveIDFromElementData(ed, wanted)
   return nil
 end
 
+-- Blizzard's own field comes first: our remembered ID can be one repaint behind
+-- on a recycled row.
 local function GetApplicantIDFromRow(frame)
   if not CanAccessObject(frame) then return nil end
-  local direct = SafeNumber(SafeField(frame, "_ggLastApplicantID", "applicantID", "applicantId", "ApplicantID", "id", "ID"), nil)
+  local direct = SafeNumber(SafeField(frame, "applicantID", "applicantId", "ApplicantID"), nil)
   if direct then return direct end
   local getParent = addon.Safe and addon.Safe.ObjectMethod and addon.Safe.ObjectMethod(frame, "GetParent")
   if getParent then
     local ok, parent = pcall(getParent, frame)
     if ok and parent then
-      local parentID = SafeNumber(SafeField(parent, "_ggLastApplicantID", "applicantID", "applicantId", "ApplicantID"), nil)
+      local parentID = SafeNumber(SafeField(parent, "applicantID", "applicantId", "ApplicantID"), nil)
       if parentID then return parentID end
     end
   end
+  local remembered = SafeNumber(SafeField(frame, "_ggLastApplicantID", "id", "ID"), nil)
+  if remembered then return remembered end
   local ed = addon and addon.SafeGetElementData and addon:SafeGetElementData(frame) or nil
   return SafeNumber(ResolveIDFromElementData(ed, "applicant"), nil)
 end
@@ -351,8 +357,9 @@ function addon:EvaluateApplicantFlag(id)
   -- meant the applicant stayed unmarked until some later event happened to
   -- clear the cache, which is why marks sometimes never appeared at all.
   if type(info) ~= "table" then return false end
-  local num = SafeNumber(info.numMembers, 0) or 0
-  local memberDataMissing = false
+  local num = SafeNumber(info.numMembers, 0)
+  -- An unreadable member count is missing data too, not an empty application.
+  local memberDataMissing = num < 1
 
   local function isIgnoredSocialName(name)
     if type(name) ~= "string" or name == "" or not self.ShouldIgnoreFilteredName then return false end
@@ -417,6 +424,17 @@ function addon:EvaluateApplicantFlag(id)
     self._lfgFlagReasons[id] = reasons
   end
   return flagged
+end
+
+-- Only a pending application can be declined. For invited, cancelled or already
+-- declined ones Blizzard offers no decline (its button becomes "acknowledge"),
+-- so counting them left a button that did nothing and let auto-decline act on
+-- someone the leader had already invited.
+function addon:LFG_IsApplicantDeclinable(id)
+  local info = GetApplicantInfoSafe(id)
+  if type(info) ~= "table" then return false end
+  if info.pendingApplicationStatus then return false end
+  return info.applicationStatus == nil or info.applicationStatus == "applied"
 end
 
 function addon:LFG_EvaluateApplicantSocial(id)
@@ -529,7 +547,11 @@ function addon:LFG_HighlightRows()
   local frames = EnumerateScrollBoxFrames(sb)
   if not frames then return end
 
+  -- The ScrollBox only holds visible rows. Start from the full scan result and
+  -- correct the visible part; replacing it hid the decline button whenever the
+  -- marked applicants were scrolled out of view.
   local flaggedMap = {}
+  for id in pairs(self._lfgFlagged or {}) do flaggedMap[id] = true end
   for _, row in ipairs(frames) do
     HookRecycledLFGRow(row)
     local applicantID = GetApplicantIDFromRow(row)
@@ -537,8 +559,8 @@ function addon:LFG_HighlightRows()
     if applicantID then
       if self.LFG_HookApplicantTooltip then self:LFG_HookApplicantTooltip(row) end
       local flagged = self:EvaluateApplicantFlag(applicantID) and true or false
+      flaggedMap[applicantID] = flagged and self:LFG_IsApplicantDeclinable(applicantID) or nil
       if flagged then
-        flaggedMap[applicantID] = true
         mode = "FLAG"
       elseif self.db.social_mark_lfg and self.LFG_EvaluateApplicantSocial then
         mode = self:LFG_EvaluateApplicantSocial(applicantID)
@@ -786,10 +808,10 @@ function addon:LFG_EvaluateSearchResultSocial(resultID)
   end
 
   local pending = (not numKnown) or loaded < num
-  if not pending then
-    self._lfgResultSocialCache[resultID] = mode or false
-    self._lfgResultSocialReasons[resultID] = reasons
-  end
+  if not pending then self._lfgResultSocialCache[resultID] = mode or false end
+  -- Retail often withholds member names, so a result can stay pending for good.
+  -- The reasons already found are still valid and the tooltip needs them.
+  if mode or not pending then self._lfgResultSocialReasons[resultID] = reasons end
 
   return mode, pending
 end
@@ -934,10 +956,12 @@ end
 function addon:LFG_HookApplicantTooltip(row)
   local Safe = self.Safe
   if not (Safe and Safe.CanAccessObject and Safe.CanAccessObject(row)) then return end
-  if Safe.ObjectField and Safe.ObjectField(row, "_ggApplicantTooltipHooked") == true then return end
+  -- Own flag: ApplicantEnhancements marks the same rows with
+  -- _ggApplicantTooltipHooked, and sharing it meant only one tooltip existed.
+  if Safe.ObjectField and Safe.ObjectField(row, "_ggApplicantReasonHooked") == true then return end
   local hookScript = Safe.ObjectMethod and Safe.ObjectMethod(row, "HookScript")
   if not hookScript then return end
-  local okFlag = pcall(function() row._ggApplicantTooltipHooked = true end)
+  local okFlag = pcall(function() row._ggApplicantReasonHooked = true end)
   if not okFlag then return end
   pcall(hookScript, row, "OnEnter", function(frame)
     if addon and addon.LFG_AddApplicantTooltip then addon:LFG_AddApplicantTooltip(frame) end
@@ -1016,8 +1040,10 @@ function addon:LFG_RetryHighlightSearchResults(force)
   for index, delay in ipairs(delays) do
     C_Timer.After(delay, function()
       if addon._lfgResultRetryToken ~= token then return end
-      addon:LFG_HighlightSearchResults()
+      -- Release the latch first: an error while painting must not block every
+      -- later refresh of the search list.
       if index == #delays then addon._lfgResultRetryScheduled = false end
+      addon:LFG_HighlightSearchResults()
     end)
   end
 end
@@ -1235,11 +1261,17 @@ function addon:LFG_GetFlaggedCount(flagged)
   return count
 end
 
+-- finishAuto rescans, and the rescan starts auto-decline again. Without a limit
+-- an application the client refuses to decline was retried forever, printing a
+-- failure to chat each time. After that it is left to the manual button.
+local MAX_AUTO_DECLINE_ATTEMPTS = 3
+
 function addon:LFG_BuildFlaggedList(flagged, skipKnown)
   local list = {}
   self._lfgAutoDeclined = self._lfgAutoDeclined or {}
+  local failures = self._lfgDeclineFailures or {}
   for id in pairs(flagged or {}) do
-    if not skipKnown or not self._lfgAutoDeclined[id] then
+    if not skipKnown or (not self._lfgAutoDeclined[id] and (failures[id] or 0) < MAX_AUTO_DECLINE_ATTEMPTS) then
       list[#list + 1] = id
     end
   end
@@ -1248,11 +1280,13 @@ function addon:LFG_BuildFlaggedList(flagged, skipKnown)
 end
 
 function addon:LFG_DeclineApplicants(appIDs, source)
+  -- Етап 1: чи є що відхиляти, API та права.
   if type(appIDs) ~= "table" or #appIDs == 0 then return 0 end
   if not C_LFGList or not C_LFGList.DeclineApplicant then return 0 end
   if not self:LFG_CanManageApplicants() then return 0 end
 
   source = source or "manual"
+  -- Етап 2: обмеження Blizzard.
   -- Never fire applicant actions into an active Blizzard addon restriction
   -- (combat, encounter, Mythic+, PvP, restricted map); auto-decline retries on
   -- the next applicant scan after ADDON_RESTRICTION_STATE_CHANGED.
@@ -1268,6 +1302,7 @@ function addon:LFG_DeclineApplicants(appIDs, source)
   self._lfgManualDeclined = self._lfgManualDeclined or {}
   self._lfgDeclineInFlight = self._lfgDeclineInFlight or {}
 
+  -- Етап 3: ліміт за прохід і пауза між запитами.
   local sourceCache = (source == "auto") and self._lfgAutoDeclined or self._lfgManualDeclined
   local maxCount = #appIDs
   if source == "auto" then
@@ -1306,11 +1341,13 @@ function addon:LFG_DeclineApplicants(appIDs, source)
     if self._lfgDeclineInFlight then self._lfgDeclineInFlight[id] = nil end
   end
 
+  -- Етап 4а: ручне відхилення.
   if source == "manual" then
-    -- Manual decline must run directly from the user's click.
+    -- Manual decline must run directly from the user's click. An application
+    -- that is still pending after an earlier click may be tried again.
     for i = 1, maxCount do
       local id = appIDs[i]
-      if id and not sourceCache[id] and not self._lfgDeclineInFlight[id] then
+      if id and not self._lfgDeclineInFlight[id] then
         noteReason(id)
         local ok = pcall(C_LFGList.DeclineApplicant, id)
         if ok then
@@ -1341,6 +1378,7 @@ function addon:LFG_DeclineApplicants(appIDs, source)
     return declined
   end
 
+  -- Етап 4б: автоматичне відхилення серією запитів із паузою.
   self._lfgAutoDeclineRunning = true
   if self.BeginActionSequence then
     self:BeginActionSequence("lfg_auto_decline", delayStep * maxCount + 0.8)
@@ -1383,6 +1421,8 @@ function addon:LFG_DeclineApplicants(appIDs, source)
         else
           failed = failed + 1
           unmarkLocal(id)
+          addon._lfgDeclineFailures = addon._lfgDeclineFailures or {}
+          addon._lfgDeclineFailures[id] = (addon._lfgDeclineFailures[id] or 0) + 1
         end
       end
       if C_Timer and C_Timer.After then C_Timer.After(delayStep * (scheduled - 1), attempt) else attempt() end
@@ -1408,10 +1448,11 @@ function addon:LFG_DeclineFlagged(source)
     self._lfgSocialCache = {}
     self._lfgSocialReasons = {}
 
+    if self.LFG_API_ClearCaches then self:LFG_API_ClearCaches("applicants") end
     local fresh = {}
     local apps = self.LFG_API_GetApplicants and self:LFG_API_GetApplicants() or {}
     for _, appID in ipairs(apps or {}) do
-      if self:EvaluateApplicantFlag(appID) then
+      if self:EvaluateApplicantFlag(appID) and self:LFG_IsApplicantDeclinable(appID) then
         fresh[appID] = true
       end
     end
@@ -1506,11 +1547,13 @@ function addon:LFG_ScanApplicants()
     self._lfgAutoDeclined = {}
     self._lfgManualDeclined = {}
     self._lfgDeclineInFlight = {}
+    self._lfgDeclineFailures = {}
     self:LFG_UpdateButton()
     self:LFG_DebouncedHighlight()
     return
   end
 
+  -- Етап 1: відкинути старі вердикти.
   self._lfgFlagCache = {}
   self._lfgFlagReasons = {}
   self._lfgSocialCache = {}
@@ -1518,13 +1561,15 @@ function addon:LFG_ScanApplicants()
 
   local apps = self.LFG_API_GetApplicants and self:LFG_API_GetApplicants() or {}
   if type(apps) ~= "table" then apps = {} end
+  -- Етап 2: усі заявки, а не лише видимі рядки.
   local flagged = {}
   for _, appID in ipairs(apps) do
-    if self:EvaluateApplicantFlag(appID) then
+    if self:EvaluateApplicantFlag(appID) and self:LFG_IsApplicantDeclinable(appID) then
       flagged[appID] = true
     end
   end
 
+  -- Етап 3: авто-відхилення, кнопка, підсвітка.
   self._lfgFlagged = flagged
   if self.LFG_AutoDeclineFlagged then self:LFG_AutoDeclineFlagged(flagged) end
   self:LFG_UpdateButton()

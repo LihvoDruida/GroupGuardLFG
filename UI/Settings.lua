@@ -89,6 +89,9 @@ local SETTINGS_UK = {
   ["These options add hints directly to Forever LFG search results and tooltips. Applicant-only GG column controls are hidden because Forever has no Retail ApplicationViewer."] =
     "Ці опції додають підказки безпосередньо до результатів пошуку та tooltip у Forever LFG. Налаштування GG-колонки заявок приховані, бо у Forever немає Retail ApplicationViewer.",
 
+  ["Forever uses nickname-only LFG identity. GroupGuard checks the visible leader and, when enabled, every available group member against the same rules and script detection. Realm controls are hidden because Forever does not expose reliable realm identity for these results."] =
+    "У Forever гравців у LFG видно лише за ніком. GroupGuard перевіряє видимого лідера та, якщо ввімкнено, кожного доступного учасника за тими самими правилами й скриптами. Налаштування реалмів приховані, бо Forever не надає надійних даних про реалм у цих результатах.",
+
   ["Friends / guild in LFG"] = "Друзі / гільдія у LFG",
   ["Ignore friends even if they match filters"] = "Не реагувати на друзів, навіть якщо вони підпадають під фільтр",
   ["Ignore your guild members even if they match filters"] =
@@ -213,14 +216,27 @@ local function FS(parent, template, text)
   return fs
 end
 
+-- One reusable label per page: font strings can never be freed, and every
+-- click used to create another one.
+local savedHints = setmetatable({}, { __mode = "k" })
+
 local function showSavedHint(parent, anchorTo)
-  if parent._savedHint then parent._savedHint:Hide() end
-  local hint = parent:CreateFontString(nil, "ARTWORK", "GameFontGreenSmall")
+  local state = savedHints[parent]
+  if not state then
+    state = { label = parent:CreateFontString(nil, "ARTWORK", "GameFontGreenSmall"), token = 0 }
+    savedHints[parent] = state
+  end
+  local hint = state.label
+  state.token = state.token + 1
+  local token = state.token
   hint:SetText(LS("Saved"))
+  hint:ClearAllPoints()
   hint:SetPoint("TOPLEFT", anchorTo, "BOTTOMLEFT", 2, -4)
   hint:SetAlpha(1)
-  parent._savedHint = hint
-  if C_Timer and C_Timer.After then C_Timer.After(1.2, function() if hint then hint:Hide() end end) end
+  hint:Show()
+  if C_Timer and C_Timer.After then
+    C_Timer.After(1.2, function() if state.token == token then hint:Hide() end end)
+  end
 end
 
 local function AddCheck(parent, anchor, label, key, onToggle)

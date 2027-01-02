@@ -63,8 +63,8 @@ local function TableField(t, key)
   return nil
 end
 
+-- `fallback` stays nil when omitted, so "no value" is never reported as 0.
 local function SafeNumber(value, fallback)
-  fallback = fallback or 0
   if not CanReadValue(value) then return fallback end
   if type(value) == "number" then return value end
   if type(value) == "string" then return tonumber(value) or fallback end
@@ -226,16 +226,22 @@ local function ReadMemberCountsFromPlayers(resultID, info, roleCounts, classCoun
   local numMembers = SafeNumber(info and info.numMembers, 0)
   local loaded = 0
   local playerRoleCounts = { TANK = 0, HEALER = 0, DAMAGER = 0 }
+  local playerClassCounts = {}
   for i = 1, numMembers do
     local playerInfo = addon and addon.LFG_API_GetSearchResultPlayerInfo and addon:LFG_API_GetSearchResultPlayerInfo(resultID, i) or nil
     if type(playerInfo) == "table" then
       loaded = loaded + 1
       AddRoleCount(playerRoleCounts, playerInfo.assignedRole or playerInfo.role or playerInfo.lfgRole, 1)
-      AddClassCount(classCounts, playerInfo.classFilename or playerInfo.classFileName or playerInfo.className or playerInfo.class, 1)
+      AddClassCount(playerClassCounts, playerInfo.classFilename or playerInfo.classFileName or playerInfo.className or playerInfo.class, 1)
     end
   end
   for _, role in ipairs(ROLE_ORDER) do
     roleCounts[role] = math.max(roleCounts[role] or 0, playerRoleCounts[role] or 0)
+  end
+  -- Both APIs describe the same members. Merge like the roles above; adding
+  -- them showed every class twice ("MAGE x2" for a single mage).
+  for classFile, count in pairs(playerClassCounts) do
+    classCounts[classFile] = math.max(classCounts[classFile] or 0, count)
   end
   return loaded
 end

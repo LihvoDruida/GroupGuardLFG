@@ -2,9 +2,9 @@
 ## Title: GroupGuard LFG
 ## Notes: Modern LFG tools for WoW 12.x and WoW Forever, safer applicant hints, and raid/PUG helpers
 ## Author: LihvoDruida
-## Version: 4.9.20
-## X-Codename: Native search observer without hooks
-## X-Prev-Codename: Current Forever CI contracts
+## Version: 4.9.21
+## X-Codename: Stability and compatibility audit
+## X-Prev-Codename: Native search observer without hooks
 ## OptionalDeps: PremadeGroupsFilter, Plumber, RaiderIO
 ## X-Compat-PremadeGroupsFilter: safe-hook-only
 ## X-Compat-Plumber: passive-hooks-only

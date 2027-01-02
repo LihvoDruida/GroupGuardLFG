@@ -92,6 +92,8 @@ local function CanRequestInspect(unit)
   if Safe and Safe.InCombatLockdown and Safe.InCombatLockdown() then return false end
   if Safe and Safe.UnitAffectingCombat and Safe.UnitAffectingCombat("player") then return false end
   if Safe and Safe.CanInspect and not Safe.CanInspect(unit) then return false end
+  -- A background inspect would replace the player shown in an open inspect window.
+  if InspectFrame and InspectFrame.IsShown and InspectFrame:IsShown() then return false end
   return type(NotifyInspect) == "function"
 end
 
@@ -142,8 +144,9 @@ local function EnsurePugInspectEvents()
   local frame = CreateFrame("Frame")
   frame:RegisterEvent("INSPECT_READY")
   frame:SetScript("OnEvent", function(_, _, guid)
-    if not guid then return end
-    if not addon._pugIlvlCache then return end
+    -- The GUID can be secret in 12.x; comparing it unguarded is an error.
+    guid = addon:SafeText(guid)
+    if not guid or not addon._pugIlvlCache then return end
     for i = 1, SafeGroupCount() do
       local unit = "raid" .. i
       local unitGuid = SafeUnitGUID(unit)
@@ -524,7 +527,9 @@ function addon:RefreshPugWindow()
   f.child:SetWidth(PUG_COL.ROW_W)
   f.child:SetHeight(math.max(260, #pugs * 26))
 
+  local inspectPending = false
   for i, pug in ipairs(pugs) do
+    if pug.itemLevelPending then inspectPending = true end
     local row = f.rows[i]
     if not row then
       row = CreateRow(f.child, i)
@@ -560,6 +565,15 @@ function addon:RefreshPugWindow()
       if row.kick.text then row.kick.text:SetTextColor(enabled and 1.0 or 0.72, enabled and 0.74 or 0.50, enabled and 0.58 or 0.44) end
     end
     row:Show()
+  end
+
+  -- Inspects go out one at a time, 1.5 s apart. The refresh after INSPECT_READY
+  -- comes sooner than that, so without this pass only the first player ever got
+  -- an item level and the rest stayed on "…".
+  if inspectPending and C_Timer and C_Timer.After and self.RunDebounced then
+    self:RunDebounced("pug_inspect_next", 1.6, function()
+      if addon.PugWindow and addon.PugWindow:IsShown() then addon:RefreshPugWindow() end
+    end)
   end
 end
 

@@ -50,11 +50,16 @@ local function GetPlayerRole()
     local role = Safe.GroupRole("player")
     if role then return role end
   end
-  if GetSpecialization and GetSpecializationRole then
-    local okSpec, spec = pcall(GetSpecialization)
-    if okSpec and spec then
+  -- The global GetSpecialization only survives in Blizzard's deprecation addon;
+  -- the namespace is the supported source on 12.x.
+  local getSpec = type(C_SpecializationInfo) == "table" and C_SpecializationInfo.GetSpecialization or GetSpecialization
+  if type(getSpec) == "function" and type(GetSpecializationRole) == "function" then
+    local okSpec, spec = pcall(getSpec)
+    spec = okSpec and addon:SafeNumber(spec, nil) or nil
+    if spec then
       local okRole, role = pcall(GetSpecializationRole, spec)
-      if okRole and role and role ~= "NONE" then return role end
+      role = okRole and addon:SafeText(role, nil) or nil
+      if role and role ~= "NONE" then return role end
     end
   end
   return nil

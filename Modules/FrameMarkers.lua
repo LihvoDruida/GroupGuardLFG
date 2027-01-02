@@ -36,17 +36,9 @@ end
 
 local FRAME_MARKER_ICON = "Interface\\AddOns\\GroupGuardLFG\\Media\\warning_marker.tga"
 
-local function SafeUnitName(unit)
-  if not unit then return nil end
-  local Safe = addon and addon.Safe
-  if Safe and Safe.UnitFullName then
-    local _, shortName = Safe.UnitFullName(unit)
-    return shortName
-  end
-  local ok, name = pcall(UnitName, unit)
-  if ok and CanReadValue(name) then return addon:SafeText(name) end
-  return nil
-end
+-- Markers live in our own weak table. Nothing is written into Blizzard's
+-- secure unit frames, and frames without a match are never touched at all.
+local markers = setmetatable({}, { __mode = "k" })
 
 local function IsUsableFrame(frame)
   -- CompactRaidFrameContainer.flowFrames can contain sentinel strings like "linebreak".
@@ -87,8 +79,9 @@ end
 
 local function ComputeMarkerSize(frame, scaleSetting)
   local h = 0
+  -- Frame geometry can be secret in 12.x; comparing it raw raises an error.
   local ok, value = pcall(frame.GetHeight, frame)
-  if ok and type(value) == "number" then h = value end
+  if ok then h = SafeNumber(value, 0) end
   if h <= 0 then h = 36 end
 
   local scale = tonumber(scaleSetting) or 1
@@ -125,19 +118,19 @@ end
 
 local function EnsureFrameMarker(frame)
   if not IsUsableFrame(frame) then return nil end
-  local okExisting, existing = pcall(function() return frame.GroupGuardLFGMarker end)
-  if okExisting and existing then return existing end
+  if markers[frame] then return markers[frame] end
 
   local marker = CreateFrame("Frame", nil, frame)
   local strata = "MEDIUM"
   if type(frame.GetFrameStrata) == "function" then
     local okStrata, value = pcall(frame.GetFrameStrata, frame)
-    if okStrata and type(value) == "string" and value ~= "" then strata = value end
+    value = okStrata and addon:SafeText(value) or nil
+    if value and value ~= "" then strata = value end
   end
   marker:SetFrameStrata(strata)
   local frameLevel = 1
   local okLevel, level = pcall(frame.GetFrameLevel, frame)
-  if okLevel and type(level) == "number" then frameLevel = level end
+  if okLevel then frameLevel = SafeNumber(level, 1) end
   marker:SetFrameLevel(frameLevel + 2)
   marker:EnableMouse(false)
   marker:SetAlpha(1)
@@ -157,9 +150,7 @@ local function EnsureFrameMarker(frame)
 
   EnsurePulseAnimation(marker)
 
-  pcall(function() frame.GroupGuardLFGMarker = marker end)
-  addon._frameMarkerFrames = addon._frameMarkerFrames or {}
-  addon._frameMarkerFrames[frame] = true
+  markers[frame] = marker
   return marker
 end
 
@@ -215,9 +206,19 @@ local function CollectKnownUnitFrames()
     if IsUsableFrame(frame) then frames[frame] = true end
   end
 
+  -- Рейд одним списком.
   for i = 1, 40 do add(_G["CompactRaidFrame" .. i]) end
+  -- Рейд, розкладений по групах: учасники мають окремі імена фреймів.
+  for group = 1, 8 do
+    for i = 1, 5 do add(_G["CompactRaidGroup" .. group .. "Member" .. i]) end
+  end
+  -- Група у стилі рейду.
   for i = 1, 5 do add(_G["CompactPartyFrameMember" .. i]) end
-  for i = 1, 4 do add(_G["PartyMemberFrame" .. i]) end
+  -- Звичайні портрети групи: PartyFrame.MemberFrameN у 10.0+, глобальні раніше.
+  for i = 1, 4 do
+    add(PartyFrame and addon:SafeObjectField(PartyFrame, "MemberFrame" .. i))
+    add(_G["PartyMemberFrame" .. i])
+  end
 
   if CompactRaidFrameContainer and type(CompactRaidFrameContainer.flowFrames) == "table" then
     for _, frame in pairs(CompactRaidFrameContainer.flowFrames) do add(frame) end
@@ -229,72 +230,60 @@ local function CollectKnownUnitFrames()
   return frames
 end
 
+-- A unit token gives the exact Name-Realm identity. The visible label is only a
+-- fallback and may be shortened, so the caller has to match it loosely.
 local function GetFramePlayerName(frame)
-  if not IsUsableFrame(frame) then return nil end
-
-  local okUnit, unit = pcall(function() return frame.unit or frame.displayedUnit or frame.unitToken end)
-  if not okUnit then return nil end
-  local name = SafeUnitName(unit)
-  if name then return name end
-
-  local okLabel, label = pcall(function() return frame.name or frame.Name or frame.nameText or frame.NameText end)
-  if not okLabel then return nil end
-  local getText = addon and addon.Safe and addon.Safe.ObjectMethod and addon.Safe.ObjectMethod(label, "GetText")
-  if getText then
-    local ok, value = pcall(getText, label)
-    if ok and CanReadValue(value) then return value end
+  for _, key in ipairs({ "unit", "displayedUnit", "unitToken" }) do
+    local unit = addon:SafeObjectField(frame, key)
+    if type(unit) == "string" and unit ~= "" then
+      local fullName = addon.Safe.UnitFullName(unit)
+      if fullName then return fullName, true end
+    end
   end
 
+  for _, key in ipairs({ "name", "Name", "nameText", "NameText" }) do
+    local label = addon:SafeObjectField(frame, key)
+    local getText = addon.Safe.ObjectMethod(label, "GetText")
+    if getText then
+      local ok, value = pcall(getText, label)
+      value = ok and addon:SafeText(value) or nil
+      if value and value ~= "" then return value, false end
+    end
+  end
   return nil
 end
 
 function addon:ClearFrameMarkers()
-  if not self._frameMarkerFrames then return end
-  for frame in pairs(self._frameMarkerFrames) do
-    if IsUsableFrame(frame) then
-      local ok, marker = pcall(function() return frame.GroupGuardLFGMarker end)
-      if ok and marker then HideFrameMarker(marker) end
-    end
-  end
+  for _, marker in pairs(markers) do HideFrameMarker(marker) end
 end
 
 function addon:UpdateFrameMarkers()
-  if not (self.db and self.db.frame_markers_enabled) or ShouldSuppressFrameMarkers() then
+  -- Етап 1: без збігів (звичайний стан) фрейми Blizzard не переглядаються.
+  local offenders = self._groupOffenders or {}
+  if not (self.db and self.db.frame_markers_enabled) or next(offenders) == nil or ShouldSuppressFrameMarkers() then
     self:ClearFrameMarkers()
     return
   end
 
-  local offenders = self._groupOffenders or {}
+  -- Етап 2: знайти фрейм кожного позначеного гравця.
   local offenderKeys = self._groupOffenderKeys or {}
-  local social = self._groupSocialKeys or {}
   local frames = CollectKnownUnitFrames()
-
   for frame in pairs(frames) do
-    local marker = EnsureFrameMarker(frame)
-    if marker then
-      local rawName = GetFramePlayerName(frame)
-      local name = NameKey(rawName)
-      local mode = nil
-
-      local fullKey = nil
-      if rawName then
-        fullKey = string.lower(tostring(rawName))
-      end
-
-      if rawName and offenders[rawName] then
-        mode = "FLAG"
-      elseif fullKey and offenderKeys[fullKey] then
-        mode = "FLAG"
-      elseif name and offenderKeys[name] then
-        mode = "FLAG"
-      end
-
-      if mode then
-        ShowFrameMarker(frame, marker, mode)
-      else
-        HideFrameMarker(marker)
-      end
+    local name, exact = GetFramePlayerName(frame)
+    local flagged = name ~= nil and offenders[name] == true
+    if name and not exact and not flagged then
+      flagged = offenderKeys[string.lower(name)] == true or offenderKeys[NameKey(name)] == true
     end
+
+    -- Етап 3: створити мітку лише за потреби, інакше сховати наявну.
+    if flagged then
+      ShowFrameMarker(frame, EnsureFrameMarker(frame), "FLAG")
+    else
+      HideFrameMarker(markers[frame])
+    end
+  end
+  for frame, marker in pairs(markers) do
+    if not frames[frame] then HideFrameMarker(marker) end
   end
 end
 
