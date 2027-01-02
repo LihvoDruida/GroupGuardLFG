@@ -24,11 +24,7 @@ addon.printPrefix = "|cffd33b2fGroupGuard LFG|r:"
 addon.debug = false
 
 local pairs, type, string = pairs, type, string
-local IsInRaid, IsInGroup, UnitAffectingCombat = IsInRaid, IsInGroup, UnitAffectingCombat
-local GetNumGroupMembers, UnitName, GetGuildInfo = GetNumGroupMembers, UnitName, GetGuildInfo
-local GetRealmName, GetBuildInfo = GetRealmName, GetBuildInfo
-local GetInstanceInfo = GetInstanceInfo
-local IsInInstance = IsInInstance
+local GetNumGroupMembers = GetNumGroupMembers
 
 local MEDIA_DIR = "Interface\\AddOns\\GroupGuardLFG\\Media\\"
 local WARN_SOUND = MEDIA_DIR .. "warn.ogg"
@@ -106,13 +102,10 @@ addon.DEFAULTS = {
   screen_flash = true,
   alert_style = "COMPACT",
   confirm_leave = true,
-  flag_rules = "boost, wts, sell, carry, gdkp, gold only, spam",
-  -- Language auto-detect is optional and OFF by default.
-  -- It detects language/text signals only; it does not infer nationality.
+  -- Parts of player or guild names. Listing text is not readable by addons.
+  flag_rules = "",
+  -- Optional check of the scripts used in names; it does not infer nationality.
   language_detect_enabled = false,
-  language_detect_keywords = true,
-  language_detect_scripts = false,
-  language_detect_rules = "ru voice, russian voice, russian only, only russian, ru only, only ru, рус voice, русский voice, только русский, только рус, говорим по-русски",
   language_script_cyrillic = true,
   language_script_greek = true,
   language_script_arabic = true,
@@ -198,15 +191,11 @@ addon.L10N = {
     CONFIRM_LEAVE_RAID = "Rule match detected. Leave the raid?",
     NONE_SELECTED = "None selected",
     DETECTED_MATCH = "Rule match detected",
-    REASON_LANGUAGE = "Language phrase: %s",
     REASON_SCRIPT = "Script: %s",
     REASON_RULE = "Rule: %s",
-    LABEL_COMMENT = "Comment",
     LABEL_NAME = "Name",
     LABEL_MEMBER = "Member",
-    LABEL_TITLE = "Title",
     LABEL_LEADER = "Leader",
-    LABEL_VOICE = "Voice",
     LABEL_FRIEND = "friend",
     LABEL_GUILD = "guild",
     LABEL_MARKED = "marked",
@@ -332,12 +321,7 @@ addon.L10N = {
     REALM_INSIGHTS_TITLE = "Realm hint",
     REALM_INSIGHTS_LEADER = "Leader realm: %s — %s",
     REALM_INSIGHTS_NOTE = "Realm hint is based on the public realm list. It is not an identity check.",
-    LFG_CENSORED_TITLE = "Text hidden by the game",
-    LFG_CENSORED_DETAIL = "Title and description are censored, so rules were not checked. Click the row to reveal it.",
-    LFG_CENSORED_DETAIL_FOREVER = "Title and description are censored, so rules were not checked.",
-    LFG_CENSORED_SHORT = "censored",
     LFG_CENSORED_ENTRY = "Your listing is censored. Open the group finder to edit or keep it.",
-    LFG_CENSORED_STATS = "Censored rows: %d",
     APPLICANT_TOOLTIP_SUPPLEMENT = "extra",
     APPLICANT_TOOLTIP_PARTY = "Party: T %d / H %d / DPS %d • members %d/%d",
     APPLICANT_TOOLTIP_LEAVER = "⚠ Leaver warning: %d",
@@ -425,15 +409,11 @@ addon.L10N = {
     CONFIRM_LEAVE_RAID = "Виявлено збіг за правилами. Вийти з рейду?",
     NONE_SELECTED = "Не вибрано",
     DETECTED_MATCH = "Виявлено збіг",
-    REASON_LANGUAGE = "Мовна фраза: %s",
     REASON_SCRIPT = "Скрипт: %s",
     REASON_RULE = "Правило: %s",
-    LABEL_COMMENT = "Коментар",
     LABEL_NAME = "Ім'я",
     LABEL_MEMBER = "Учасник",
-    LABEL_TITLE = "Назва",
     LABEL_LEADER = "Лідер",
-    LABEL_VOICE = "Голосовий чат",
     LABEL_FRIEND = "друг",
     LABEL_GUILD = "гільдія",
     LABEL_MARKED = "позначено",
@@ -559,12 +539,7 @@ addon.L10N = {
     REALM_INSIGHTS_TITLE = "Підказка реалму",
     REALM_INSIGHTS_LEADER = "Реалм лідера: %s — %s",
     REALM_INSIGHTS_NOTE = "Підказка реалму базується на публічному списку реалмів. Це не перевірка особистості.",
-    LFG_CENSORED_TITLE = "Текст приховано грою",
-    LFG_CENSORED_DETAIL = "Назву й опис зацензуровано, тому правила не перевірялися. Клікни рядок, щоб показати текст.",
-    LFG_CENSORED_DETAIL_FOREVER = "Назву й опис зацензуровано, тому правила не перевірялися.",
-    LFG_CENSORED_SHORT = "цензура",
     LFG_CENSORED_ENTRY = "Твоє оголошення зацензуровано. Відкрий пошук груп, щоб змінити або лишити його.",
-    LFG_CENSORED_STATS = "Зацензурованих рядків: %d",
     APPLICANT_TOOLTIP_SUPPLEMENT = "додатково",
     APPLICANT_TOOLTIP_PARTY = "Паті: T %d / H %d / DPS %d • учасники %d/%d",
     APPLICANT_TOOLTIP_LEAVER = "⚠ Попередження leaver: %d",
@@ -707,10 +682,33 @@ local function CopyDefaults(src, dst)
   return dst
 end
 
+-- The game hands listing titles, descriptions and applicant notes to addons as
+-- opaque tokens, so advertising keywords and language phrases could only ever
+-- match player and guild names by accident ("sell" in "Russell"). Drop them from
+-- older profiles once; names the user added stay, and so does anything added later.
+local RETIRED_KEYWORDS = {
+  boost = true, wts = true, sell = true, carry = true, gdkp = true, ["gold only"] = true, spam = true,
+}
+
+local function RetireTextRules(db)
+  if db.names_only_rules then return end
+  local kept = {}
+  for raw in db.flag_rules:gmatch("[^,;\r\n]+") do
+    local rule = raw:gsub("^%s+", ""):gsub("%s+$", "")
+    if rule ~= "" and not RETIRED_KEYWORDS[rule:lower()] then kept[#kept + 1] = rule end
+  end
+  db.flag_rules = table.concat(kept, ", ")
+  -- The master switch now means exactly "check scripts".
+  if db.language_detect_scripts == false then db.language_detect_enabled = false end
+  db.language_detect_scripts, db.language_detect_keywords, db.language_detect_rules = nil, nil, nil
+  db.names_only_rules = true
+end
+
 function addon:EnsureDB()
   _G.GroupGuardLFGDB = CopyDefaults(self.DEFAULTS, _G.GroupGuardLFGDB)
   self.db = _G.GroupGuardLFGDB
   -- Етап 2: міграції старих значень і межі діапазонів.
+  RetireTextRules(self.db)
   if self.db.ui_language == nil then self.db.ui_language = "auto" end
   if self.db.startup_silent_seconds == nil then self.db.startup_silent_seconds = 3.0 end
   if self.db.suppress_action_spam == nil then self.db.suppress_action_spam = true end

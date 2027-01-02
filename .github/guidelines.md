@@ -8,13 +8,11 @@ The addon must not target nationality, ethnicity, origin, religion, or personal 
 
 Allowed rule examples:
 
-- spam text;
-- boost advertising;
-- carry offers;
-- sell messages;
-- GDKP ads;
-- repeated unwanted text patterns;
-- specific character names or guild names configured by the user.
+- specific character names or parts of them;
+- specific guild names or parts of them;
+- scripts used in those names.
+
+Listing titles, descriptions and applicant notes are opaque tokens for addons (`kstringLfgList*`). Do not add rules for them.
 
 Language/script checks, when enabled, are only technical text signals and must not be presented as identity or nationality detection.
 

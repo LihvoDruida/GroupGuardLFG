@@ -17,23 +17,7 @@ local function SafeGroupCount()
   return ok and tonumber(value) or 0
 end
 
-local function CanReadValue(value)
-  if addon and addon.Safe and addon.Safe.CanReadValue then return addon.Safe.CanReadValue(value) end
-  if type(canaccessvalue) == "function" then
-    local ok, allowed = pcall(canaccessvalue, value)
-    if not ok or allowed ~= true then return false end
-  end
-  if type(issecretvalue) == "function" then
-    local ok, secret = pcall(issecretvalue, value)
-    if not ok or secret == true then return false end
-  end
-  return value ~= nil
-end
-
-local function ShortName(name)
-  if type(name) ~= "string" then return "" end
-  return name:match("^([^-]+)") or name
-end
+local function CanReadValue(value) return addon:SafeCanRead(value) end
 
 local function FullNameFromUnit(unit)
   local Safe = addon and addon.Safe

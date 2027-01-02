@@ -32,8 +32,16 @@ check("пошкоджений профіль не зупиняє запуск", 
 check("непридатне число замінено типовим", addon.db.scan_debounce == 0.05, addon.db.scan_debounce)
 check("число, записане рядком, збережено", addon.db.lfg_debounce == 0.2, addon.db.lfg_debounce)
 check("типи інших полів відновлено", addon.db.show_banner == true and type(addon.db.lfg_filter_player_classes) == "table" and addon.db.flag_rules == "12")
+GroupGuardLFGDB = { flag_rules = "Boost, wts, MyGuild, gold only, sell, Player", language_detect_enabled = true, language_detect_keywords = true, language_detect_scripts = false, language_detect_rules = "x" }
+addon:EnsureDB()
+check("рекламні правила вилучено, власні імена збережено", addon.db.flag_rules == "MyGuild, Player", addon.db.flag_rules)
+check("мовні фрази вилучено з профілю", addon.db.language_detect_rules == nil and addon.db.language_detect_keywords == nil and addon.db.language_detect_enabled == false)
+addon.db.flag_rules = "Boost"
+addon:EnsureDB()
+check("правило, додане пізніше свідомо, лишається", addon.db.flag_rules == "Boost", addon.db.flag_rules)
 GroupGuardLFGDB = nil
 addon:EnsureDB()
+check("новий профіль без готових правил", addon.db.flag_rules == "")
 
 print_orig("\n--- Локалізація ---")
 local cyrillic
@@ -48,6 +56,13 @@ local secret = setmetatable({}, { __eq = function() error("secret compared") end
 issecretvalue = function(v) return rawequal(v, secret) end
 check("секретний текст не потрапляє до правил", addon:GetFlagReason(secret) == false)
 issecretvalue = nil
+canaccessvalue = function(v) if rawequal(v, secret) then error("not allowed") end return true end
+canaccesstable = function(v) return not rawequal(v, secret) end
+check("помилка самої перевірки означає відмову", addon:SafeCanRead(secret) == false and addon:SafeCanAccessTable(secret) == false)
+check("недоступне поле не псує сусідні", addon:SafeTableField({ a = secret, b = 2 }, "a") == nil and addon:SafeTableField({ a = secret, b = 2 }, "b") == 2)
+issecrettable = function(v) return v.hidden end
+check("таблиця із секретним вмістом не читається", addon:SafeTableField({ hidden = true, a = 1 }, "a") == nil)
+canaccessvalue, canaccesstable, issecrettable = nil, nil, nil
 
 print_orig("\n--- Особа гравця ---")
 GetNormalizedRealmName = function() return nil end -- not ready yet at login
@@ -183,6 +198,23 @@ CLASS_SORT_ORDER = { "MAGE", "WARRIOR" }
 addon:LFG_API_ClearCaches()
 local insight = addon:LFG_BuildSearchInsight(5)
 check("клас одного учасника рахується один раз", insight.classCounts.MAGE == 1 and insight.classCounts.WARRIOR == 1, insight.classCounts.MAGE)
+
+local calls = 0
+C_LFGList.GetSearchResultInfo = function(id) calls = calls + 1; return { numMembers = 20, leaderName = "Lead" .. id, activityIDs = {} } end
+C_LFGList.GetSearchResultPlayerInfo = function() calls = calls + 1; return { classFilename = "MAGE" } end
+LFGListFrame.SearchPanel = { IsVisible = function() return true end, ScrollBox = { GetFrames = function() return { { resultID = 11 }, { resultID = 12 } } end } }
+addon:LFG_ClearSearchCaches()
+addon:LFG_DebouncedHighlightResults(); advance(1)
+local first = calls
+for _ = 1, 10 do addon:LFG_DebouncedHighlightResults(); advance(0.5) end
+check("список із прихованими іменами читає учасників один раз", first >= 40 and calls - first <= 20, first .. "/" .. calls)
+local cleared = 0
+local clearAll = addon.LFG_ClearSearchCaches
+addon.LFG_ClearSearchCaches = function(...) cleared = cleared + 1; return clearAll(...) end
+addon._lfgResultFlagCache[12] = false
+addon:LFG_ForgetSearchResult(11)
+check("оновлення одного результату не чіпає решту", cleared == 0 and addon._lfgResultFlagCache[11] == nil and addon._lfgResultFlagCache[12] == false)
+addon.LFG_ClearSearchCaches = clearAll
 
 print_orig("\n--- Помічник рейду ---")
 inRaid, inGroup = true, true

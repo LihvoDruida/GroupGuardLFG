@@ -94,7 +94,6 @@ function addon:RefreshClientCapabilities()
   caps.lfgApplicants = caps.lfg and HasFunction(C_LFGList, "GetApplicants") and HasFunction(C_LFGList, "GetApplicantInfo") and HasFunction(C_LFGList, "GetApplicantMemberInfo")
   caps.lfgDeclineApplicant = caps.lfg and HasFunction(C_LFGList, "DeclineApplicant")
   caps.lfgAdvancedFilter = caps.lfg and HasFunction(C_LFGList, "GetAdvancedFilter") and HasFunction(C_LFGList, "SaveAdvancedFilter")
-  caps.lfgCensor = caps.lfg and HasFunction(C_LFGList, "RevealCensoredSearchResult")
   caps.lfgRoles = type(C_LFGListRoles) == "table" and HasFunction(C_LFGListRoles, "GetRoles")
   caps.scrollBox = type(ScrollUtil) == "table" or type(CreateScrollBoxListLinearView) == "function" or type(CreateScrollBoxListTreeListView) == "function"
   caps.modernLFGFrame = _G.LFGListFrame ~= nil

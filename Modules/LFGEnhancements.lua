@@ -2,26 +2,7 @@
 -- Lightweight ideas adapted from LFG quality-of-life addons without replacing Blizzard/PGF/Oak UI.
 local addonName, addon = ...
 
--- An error raised inside a hooksecurefunc callback unwinds through the Blizzard
--- function that was hooked, so everything that function had left to do -- laying
--- out panels, showing tabs, filling rows -- silently never happens. Every hook
--- installed from this file goes through this guard instead.
-local function GGHook(target, methodOrFunc, maybeFunc)
-  if type(hooksecurefunc) ~= "function" then return false end
-  local isGlobal = type(methodOrFunc) == "function"
-  local fn = isGlobal and methodOrFunc or maybeFunc
-  if type(fn) ~= "function" then return false end
-  local label = isGlobal and tostring(target) or tostring(methodOrFunc)
-  local guarded = (addon.WrapHookCallback and addon:WrapHookCallback(fn, label)) or fn
-  local ok
-  if isGlobal then
-    ok = pcall(hooksecurefunc, target, guarded)
-  else
-    if addon.Safe and addon.Safe.CanAccessObject and not addon.Safe.CanAccessObject(target) then return false end
-    ok = pcall(hooksecurefunc, target, methodOrFunc, guarded)
-  end
-  return ok and true or false
-end
+local GGHook = addon.HookSafely
 
 local C_Timer = C_Timer
 local math_floor = math.floor
@@ -37,31 +18,11 @@ local CLASS_ORDER = {
 local CLASS_SET = {}
 for _, classFile in ipairs(CLASS_ORDER) do CLASS_SET[classFile] = true end
 
-local function CanReadValue(value)
-  if addon and addon.Safe and addon.Safe.CanReadValue then return addon.Safe.CanReadValue(value) end
-  if type(canaccessvalue) == "function" then
-    local ok, allowed = pcall(canaccessvalue, value)
-    if not ok or allowed ~= true then return false end
-  end
-  if type(issecretvalue) == "function" then
-    local ok, secret = pcall(issecretvalue, value)
-    if not ok or secret == true then return false end
-  end
-  return value ~= nil
-end
+local function CanReadValue(value) return addon:SafeCanRead(value) end
 
-local function CanAccessTable(value)
-  if addon and addon.Safe and addon.Safe.CanAccessTable then return addon.Safe.CanAccessTable(value) end
-  return type(value) == "table"
-end
+local function CanAccessTable(value) return addon:SafeCanAccessTable(value) end
 
-local function TableField(t, key)
-  if addon and addon.Safe and addon.Safe.TableField then return addon.Safe.TableField(t, key) end
-  if not CanAccessTable(t) then return nil end
-  local ok, value = pcall(function() return t[key] end)
-  if ok and CanReadValue(value) then return value end
-  return nil
-end
+local function TableField(t, key) return addon:SafeTableField(t, key) end
 
 -- `fallback` stays nil when omitted, so "no value" is never reported as 0.
 local function SafeNumber(value, fallback)
@@ -429,7 +390,7 @@ function addon:LFG_RefreshCurrentSearchTooltip(resultID)
   end
   if not resultID or self._lfgCurrentSearchResultID ~= resultID then return false end
   local tooltip = self._lfgCurrentSearchTooltip
-  if not tooltip or not tooltip.IsShown or not tooltip:IsShown() then return false end
+  if not tooltip or not tooltip.IsShown or not self:SafeBool(tooltip:IsShown()) then return false end
   if tooltip.ClearLines then tooltip:ClearLines() end
   -- The lines are gone, so the "already added a moment ago" guards must go too;
   -- otherwise two quick updates left the tooltip without GroupGuard's part.
@@ -468,7 +429,7 @@ function addon:LFG_SetupTooltipModifierRefresh()
     if key ~= "LSHIFT" and key ~= "RSHIFT" then return end
     local tooltip = addon and addon._lfgCurrentSearchTooltip
     local resultID = addon and addon._lfgCurrentSearchResultID
-    if not tooltip or not resultID or not tooltip:IsShown() then return end
+    if not tooltip or not resultID or not addon:SafeBool(tooltip:IsShown()) then return end
     addon:LFG_RefreshCurrentSearchTooltip(resultID)
   end)
   self._ggTooltipModifierFrame = frame

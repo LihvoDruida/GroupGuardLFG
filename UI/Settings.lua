@@ -9,10 +9,10 @@ local SETTINGS_UK = {
   ["GroupGuard LFG — Settings (Fallback)"] = "GroupGuard LFG — Налаштування (Fallback)",
   ["Version: %s — %s"] = "Версія: %s — %s",
 
-  ["Settings are grouped by how the addon works:\n• General — where the addon works and what to do on a match.\n• LFG applications — application actions, highlights and the GG column.\n• Raid Assist — automatic raid assistant assignment.\n• Rules — keywords, guild names and optional text checks.\n• Notifications — banner, sound, flash and frame markers.\n• Compatibility — other LFG addons and manual refresh."] =
-    "Налаштування згруповані за логікою роботи аддона:\n• Основне — де працює аддон і що робити при збігу.\n• LFG-заявки — дії із заявками, підсвітка та GG-колонка.\n• Raid Assist — автоматична видача помічника рейду.\n• Правила — ключові слова, гільдії та додаткові текстові перевірки.\n• Сповіщення — банер, звук, спалах і мітки на фреймах.\n• Сумісність — інші LFG-аддони та ручне оновлення.",
-  ["Settings are grouped by how the addon works:\n• General — where the addon works and what to do on a match.\n• LFG search — search highlights, filters, tooltips and social hints.\n• Raid Assist — automatic raid assistant assignment when supported.\n• Rules — keywords, guild names and optional text checks.\n• Notifications — banner, sound, flash and frame markers.\n• Compatibility — refresh and performance controls."] =
-    "Налаштування згруповані за логікою роботи аддона:\n• Основне — де працює аддон і що робити при збігу.\n• LFG-пошук — підсвітка, фільтри, tooltip та соціальні підказки.\n• Raid Assist — автоматична видача помічника рейду, якщо підтримується.\n• Правила — ключові слова, гільдії та додаткові текстові перевірки.\n• Сповіщення — банер, звук, спалах і мітки на фреймах.\n• Сумісність — керування оновленням і продуктивністю.",
+  ["Settings are grouped by how the addon works:\n• General — where the addon works and what to do on a match.\n• LFG applications — application actions, highlights and the GG column.\n• Raid Assist — automatic raid assistant assignment.\n• Rules — player names, guild names and the scripts used in them.\n• Notifications — banner, sound, flash and frame markers.\n• Compatibility — other LFG addons and manual refresh."] =
+    "Налаштування згруповані за логікою роботи аддона:\n• Основне — де працює аддон і що робити при збігу.\n• LFG-заявки — дії із заявками, підсвітка та GG-колонка.\n• Raid Assist — автоматична видача помічника рейду.\n• Правила — імена гравців, назви гільдій і писемність у них.\n• Сповіщення — банер, звук, спалах і мітки на фреймах.\n• Сумісність — інші LFG-аддони та ручне оновлення.",
+  ["Settings are grouped by how the addon works:\n• General — where the addon works and what to do on a match.\n• LFG search — search highlights, filters, tooltips and social hints.\n• Raid Assist — automatic raid assistant assignment when supported.\n• Rules — player names, guild names and the scripts used in them.\n• Notifications — banner, sound, flash and frame markers.\n• Compatibility — refresh and performance controls."] =
+    "Налаштування згруповані за логікою роботи аддона:\n• Основне — де працює аддон і що робити при збігу.\n• LFG-пошук — підсвітка, фільтри, tooltip та соціальні підказки.\n• Raid Assist — автоматична видача помічника рейду, якщо підтримується.\n• Правила — імена гравців, назви гільдій і писемність у них.\n• Сповіщення — банер, звук, спалах і мітки на фреймах.\n• Сумісність — керування оновленням і продуктивністю.",
 
   ["Interface language:"] = "Мова інтерфейсу:",
   ["Default is Game client language. Change takes effect immediately for addon messages; reopen settings to refresh all labels."] =
@@ -124,19 +124,16 @@ local SETTINGS_UK = {
 
   ["Filter rules"] = "Правила фільтрів",
   ["4. Rules"] = "4. Правила",
-  ["Neutral marking rules: keywords, names, guilds and optional text checks."] =
-    "Нейтральні правила позначення: ключові слова, імена, гільдії та додаткові текстові перевірки.",
+  ["Neutral marking rules for player and guild names. The game hides listing titles, descriptions and notes from addons, so they are not checked."] =
+    "Нейтральні правила для імен гравців і назв гільдій. Назви, описи та нотатки оголошень гра приховує від аддонів, тому вони не перевіряються.",
   ["What to scan"] = "Що перевіряти",
   ["Check player names in party/raid"] = "Перевіряти імена гравців у party/raid",
   ["Check guild names in party/raid"] = "Перевіряти назви гільдій у party/raid",
-  ["Keywords / names / guilds, comma-separated:"] = "Ключові слова / імена / гільдії через кому:",
-  ["Example: boost, wts, carry, gdkp, spam, guild-name, player-name"] =
-    "Приклад: boost, wts, carry, gdkp, spam, назва-гільдії, ім'я-гравця",
-  ["Language auto-detect"] = "Мовний автодетект",
-  ["Enable language auto-detect"] = "Увімкнути мовний автодетект",
-  ["Use language keyword phrases"] = "Використовувати мовні ключові фрази",
-  ["Detect UTF-8 scripts"] = "Виявляти UTF-8 скрипти",
-  ["Scripts for UTF-8 detection"] = "Скрипти для UTF-8 перевірки",
+  ["Player or guild names, or parts of them, comma-separated:"] = "Імена гравців чи назви гільдій або їхні частини через кому:",
+  ["Example: guild-name, player-name"] =
+    "Приклад: назва-гільдії, ім'я-гравця",
+  ["Scripts in names"] = "Писемність в іменах",
+  ["Mark names written in the selected scripts"] = "Позначати імена, написані вибраною писемністю",
   ["Cyrillic"] = "Кирилиця",
   ["Greek"] = "Грецький",
   ["Arabic"] = "Арабський",
@@ -146,7 +143,6 @@ local SETTINGS_UK = {
   ["Hangul"] = "Hangul",
   ["Script detection may produce false positives. Cyrillic includes Ukrainian, Russian, Bulgarian, Serbian, etc."] =
     "Скрипт-детект може давати хибні спрацювання. Кирилиця включає українську, російську, болгарську, сербську тощо.",
-  ["Language phrases, comma-separated:"] = "Мовні фрази через кому:",
 
   ["Notifications and appearance"] = "Сповіщення та вигляд",
   ["5. Notifications"] = "5. Сповіщення",
@@ -172,7 +168,7 @@ local SETTINGS_UK = {
   ["Detection test"] = "Тест виявлення",
   ["Auto-decline test"] = "Тест авто-відхилення",
   ["Auto-declined: 2"] = "Авто-відхилено: 2",
-  ["Comment — test"] = "Коментар — test",
+  ["Name — test"] = "Ім'я — test",
   ["Test banner."] = "Тестовий банер.",
 
   ["Compatibility"] = "Сумісність",
@@ -267,54 +263,6 @@ local function AddCheck(parent, anchor, label, key, onToggle)
   end)
 
   return cb
-end
-
-local function AddSlider(parent, anchor, label, minV, maxV, step, getFunc, setFunc, sliderName, width)
-  local labelFS = FS(parent, "GameFontNormal", label)
-  if anchor then
-    labelFS:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -16)
-  else
-    labelFS:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -4)
-  end
-
-  local name = sliderName or (parent:GetName() and (parent:GetName() .. "_Slider_" .. tostring(math.random(1000000)))) or ("GroupGuardLFG_Slider_" .. tostring(math.random(1000000)))
-  local slider = CreateFrame("Slider", name, parent, "OptionsSliderTemplate")
-  slider:SetPoint("TOPLEFT", labelFS, "BOTTOMLEFT", 0, -8)
-  slider:SetMinMaxValues(minV, maxV)
-  slider:SetValueStep(step)
-  slider:SetObeyStepOnDrag(true)
-  slider:SetWidth(width or 300)
-
-  local low  = _G[name .. "Low"]
-  local high = _G[name .. "High"]
-  local text = _G[name .. "Text"]
-  if low  then low:SetText(tostring(minV)) end
-  if high then high:SetText(tostring(maxV)) end
-  if text then text:SetText("") end
-
-  local syncing = false
-  slider:SetScript("OnValueChanged", function(self, value)
-    if syncing then return end
-    setFunc(value)
-    showSavedHint(parent, labelFS)
-  end)
-
-  -- первинна ініціалізація
-  local ok, v = pcall(getFunc)
-  if not ok then v = minV end
-  syncing = true
-  slider:SetValue(v or minV)
-  syncing = false
-
-  slider:HookScript("OnShow", function(self)
-    local ok2, v2 = pcall(getFunc)
-    if not ok2 then v2 = minV end
-    syncing = true
-    self:SetValue(v2 or minV)
-    syncing = false
-  end)
-
-  return slider, labelFS
 end
 
 local function AddEdit(parent, anchor, labelText, getter, onApply, numeric)
@@ -610,7 +558,7 @@ function addon:InitSettingsPages()
       "• General — where the addon works and what to do on a match.\n" ..
       "• LFG search — search highlights, filters, tooltips and social hints.\n" ..
       "• Raid Assist — automatic raid assistant assignment when supported.\n" ..
-      "• Rules — keywords, guild names and optional text checks.\n" ..
+      "• Rules — player names, guild names and the scripts used in them.\n" ..
       "• Notifications — banner, sound, flash and frame markers.\n" ..
       "• Compatibility — refresh and performance controls."
   else
@@ -618,7 +566,7 @@ function addon:InitSettingsPages()
       "• General — where the addon works and what to do on a match.\n" ..
       "• LFG applications — application actions, highlights and the GG column.\n" ..
       "• Raid Assist — automatic raid assistant assignment.\n" ..
-      "• Rules — keywords, guild names and optional text checks.\n" ..
+      "• Rules — player names, guild names and the scripts used in them.\n" ..
       "• Notifications — banner, sound, flash and frame markers.\n" ..
       "• Compatibility — other LFG addons and manual refresh."
   end
@@ -967,7 +915,7 @@ function addon:InitSettingsPages()
   local rulesPage, rulesChild, rulesTitle = RegisterPage("GroupGuardLFGConfigRules", "Filter rules", "4. Rules")
 
   local rulesNote = FS(rulesChild, "GameFontHighlightSmall",
-    "Neutral marking rules: keywords, names, guilds and optional text checks.")
+    "Neutral marking rules for player and guild names. The game hides listing titles, descriptions and notes from addons, so they are not checked.")
   rulesNote:SetPoint("TOPLEFT", rulesTitle, "BOTTOMLEFT", 0, -10)
   rulesNote:SetPoint("RIGHT", rulesChild, "RIGHT", -24, 0)
   rulesNote:SetJustifyH("LEFT")
@@ -977,7 +925,7 @@ function addon:InitSettingsPages()
   local f2 = AddCheck(rulesChild, f1, "Check guild names in party/raid", "scan_group_guilds", function() SyncAll("scan_group_guilds") end)
 
   local rulesRow = AddEdit(
-    rulesChild, f2, "Keywords / names / guilds, comma-separated:",
+    rulesChild, f2, "Player or guild names, or parts of them, comma-separated:",
     function() return addon.db.flag_rules or "" end,
     function(txt)
       addon.db.flag_rules = txt or ""
@@ -987,15 +935,12 @@ function addon:InitSettingsPages()
   )
 
   local rulesExample = AddNote(rulesChild, rulesRow,
-    "Example: boost, wts, carry, gdkp, spam, guild-name, player-name")
+    "Example: guild-name, player-name")
 
-  local secLang = AddSection(rulesChild, rulesExample, "Language auto-detect")
-  local m1 = AddCheck(rulesChild, secLang, "Enable language auto-detect", "language_detect_enabled", function() SyncAll("language_detect_enabled") end)
-  local m2 = AddCheck(rulesChild, m1, "Use language keyword phrases", "language_detect_keywords", function() SyncAll("language_detect_keywords") end)
-  local m3 = AddCheck(rulesChild, m2, "Detect UTF-8 scripts", "language_detect_scripts", function() SyncAll("language_detect_scripts") end)
+  local secLang = AddSection(rulesChild, rulesExample, "Scripts in names")
+  local m1 = AddCheck(rulesChild, secLang, "Mark names written in the selected scripts", "language_detect_enabled", function() SyncAll("language_detect_enabled") end)
 
-  local scriptHeader = AddSection(rulesChild, m3, "Scripts for UTF-8 detection")
-  local s1 = AddCheck(rulesChild, scriptHeader, "Cyrillic", "language_script_cyrillic", function() SyncAll("script_cyrillic") end)
+  local s1 = AddCheck(rulesChild, m1, "Cyrillic", "language_script_cyrillic", function() SyncAll("script_cyrillic") end)
   local s2 = AddCheck(rulesChild, s1, "Greek", "language_script_greek", function() SyncAll("script_greek") end)
   local s3 = AddCheck(rulesChild, s2, "Arabic", "language_script_arabic", function() SyncAll("script_arabic") end)
   local s4 = AddCheck(rulesChild, s3, "Hebrew", "language_script_hebrew", function() SyncAll("script_hebrew") end)
@@ -1003,18 +948,8 @@ function addon:InitSettingsPages()
   local s6 = AddCheck(rulesChild, s5, "Kana", "language_script_kana", function() SyncAll("script_kana") end)
   local s7 = AddCheck(rulesChild, s6, "Hangul", "language_script_hangul", function() SyncAll("script_hangul") end)
 
-  local langWarn = AddNote(rulesChild, s7,
+  AddNote(rulesChild, s7,
     "Script detection may produce false positives. Cyrillic includes Ukrainian, Russian, Bulgarian, Serbian, etc.")
-
-  AddEdit(
-    rulesChild, langWarn, "Language phrases, comma-separated:",
-    function() return addon.db.language_detect_rules or "" end,
-    function(txt)
-      addon.db.language_detect_rules = txt or ""
-      SyncAll("language_detect_rules")
-    end,
-    false
-  )
 
   --------------------------------------------------
   -- 5. Notifications and appearance
@@ -1089,7 +1024,7 @@ function addon:InitSettingsPages()
     testAutoBtn:SetPoint("LEFT", testBtn, "RIGHT", 10, 0)
     testAutoBtn:SetText(LS("Auto-decline test"))
     testAutoBtn:SetScript("OnClick", function()
-      if addon.ShowBanner then addon:ShowBanner(LS("Auto-declined: 2"), LS("Comment — test"), false, "AUTO_DECLINE", LS("Test banner.")) end
+      if addon.ShowBanner then addon:ShowBanner(LS("Auto-declined: 2"), LS("Name — test"), false, "AUTO_DECLINE", LS("Test banner.")) end
     end)
   end
 

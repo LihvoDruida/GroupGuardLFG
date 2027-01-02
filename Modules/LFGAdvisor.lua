@@ -8,31 +8,11 @@ local ROLE_REMAINING_KEY = {
   DAMAGER = "DAMAGER_REMAINING",
 }
 
-local function CanReadValue(value)
-  if addon and addon.Safe and addon.Safe.CanReadValue then return addon.Safe.CanReadValue(value) end
-  if type(canaccessvalue) == "function" then
-    local ok, allowed = pcall(canaccessvalue, value)
-    if not ok or allowed ~= true then return false end
-  end
-  if type(issecretvalue) == "function" then
-    local ok, secret = pcall(issecretvalue, value)
-    if not ok or secret == true then return false end
-  end
-  return value ~= nil
-end
+local function CanReadValue(value) return addon:SafeCanRead(value) end
 
-local function CanAccessTable(value)
-  if addon and addon.Safe and addon.Safe.CanAccessTable then return addon.Safe.CanAccessTable(value) end
-  return type(value) == "table"
-end
+local function CanAccessTable(value) return addon:SafeCanAccessTable(value) end
 
-local function TableField(t, key)
-  if addon and addon.Safe and addon.Safe.TableField then return addon.Safe.TableField(t, key) end
-  if not CanAccessTable(t) then return nil end
-  local ok, value = pcall(function() return t[key] end)
-  if ok and CanReadValue(value) then return value end
-  return nil
-end
+local function TableField(t, key) return addon:SafeTableField(t, key) end
 
 local function SafeNumber(value, fallback)
   if not CanReadValue(value) then return fallback end
@@ -63,23 +43,6 @@ local function GetPlayerRole()
     end
   end
   return nil
-end
-
-local function GetCurrentGroupRoleNeeds()
-  local needs = { TANK = 0, HEALER = 0, DAMAGER = 0 }
-  local Safe = addon.Safe
-  local inGroup = Safe and Safe.IsInGroup and Safe.IsInGroup() or false
-  if not inGroup then return needs end
-  local count = addon.GetGroupMemberCount and addon:GetGroupMemberCount() or 0
-  local inRaid = Safe and Safe.IsInRaid and Safe.IsInRaid() or false
-  for i = 1, count do
-    local unit = inRaid and ("raid" .. i) or ("party" .. i)
-    if Safe and Safe.UnitExists and Safe.UnitExists(unit) and Safe.GroupRole then
-      local role = Safe.GroupRole(unit)
-      if role and needs[role] ~= nil then needs[role] = needs[role] + 1 end
-    end
-  end
-  return needs
 end
 
 function addon:LFG_GetSearchResultRoleFit(resultID, info)

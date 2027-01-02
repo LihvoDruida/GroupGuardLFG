@@ -2,33 +2,13 @@
 -- Adds the compact GroupGuard applicant column while keeping the default applicant list intact.
 local addonName, addon = ...
 
--- An error raised inside a hooksecurefunc callback unwinds through the Blizzard
--- function that was hooked, so everything that function had left to do -- laying
--- out panels, showing tabs, filling rows -- silently never happens. Every hook
--- installed from this file goes through this guard instead.
-local function GGHook(target, methodOrFunc, maybeFunc)
-  if type(hooksecurefunc) ~= "function" then return false end
-  local isGlobal = type(methodOrFunc) == "function"
-  local fn = isGlobal and methodOrFunc or maybeFunc
-  if type(fn) ~= "function" then return false end
-  local label = isGlobal and tostring(target) or tostring(methodOrFunc)
-  local guarded = (addon.WrapHookCallback and addon:WrapHookCallback(fn, label)) or fn
-  local ok
-  if isGlobal then
-    ok = pcall(hooksecurefunc, target, guarded)
-  else
-    if addon.Safe and addon.Safe.CanAccessObject and not addon.Safe.CanAccessObject(target) then return false end
-    ok = pcall(hooksecurefunc, target, methodOrFunc, guarded)
-  end
-  return ok and true or false
-end
+local GGHook = addon.HookSafely
 
 local C_Timer = C_Timer
 local table_concat = table.concat
 local math_floor = math.floor
 local string_format = string.format
 
-local ROLE_SHORT = { TANK = "T", HEALER = "H", DAMAGER = "DPS", NONE = "-" }
 local APPLICATION_DONE = {
   cancelled = true,
   timedout = true,
@@ -51,9 +31,7 @@ local GG_RATING_MIN_WIDTH = 44
 local GG_RATING_MAX_WIDTH = 52
 local GG_MIN_NAME_COLUMN_WIDTH = 72
 local GG_ABSOLUTE_MIN_NAME_COLUMN_WIDTH = 48
-local GG_ROLE_HEADER_TEXT = "Role"
 local GG_CONTEXT_HEADER_TEXT = "GG"
-local GG_CONTEXT_EMPTY = ""
 
 local GG_LAYOUT_REASONS = {
   OK = "ok",
@@ -82,40 +60,11 @@ local RAID_ACTIVITY_MAP = {
   [1778] = { id = 16340, difficulty = 1 }, [1779] = { id = 16340, difficulty = 2 }, [1780] = { id = 16340, difficulty = 3 },
 }
 
-local function CanReadValue(value)
-  if addon and addon.Safe and addon.Safe.CanReadValue then return addon.Safe.CanReadValue(value) end
-  if type(canaccessvalue) == "function" then
-    local ok, allowed = pcall(canaccessvalue, value)
-    if not ok or allowed ~= true then return false end
-  end
-  if type(issecretvalue) == "function" then
-    local ok, secret = pcall(issecretvalue, value)
-    if not ok or secret == true then return false end
-  end
-  return value ~= nil
-end
+local function CanReadValue(value) return addon:SafeCanRead(value) end
 
-local function CanAccessTable(value)
-  if addon and addon.Safe and addon.Safe.CanAccessTable then return addon.Safe.CanAccessTable(value) end
-  if type(value) ~= "table" then return false end
-  if type(canaccesstable) == "function" then
-    local ok, allowed = pcall(canaccesstable, value)
-    if not ok or allowed ~= true then return false end
-  end
-  if type(issecrettable) == "function" then
-    local ok, secret = pcall(issecrettable, value)
-    if not ok or secret == true then return false end
-  end
-  return true
-end
+local function CanAccessTable(value) return addon:SafeCanAccessTable(value) end
 
-local function TableField(t, key)
-  if addon and addon.Safe and addon.Safe.TableField then return addon.Safe.TableField(t, key) end
-  if not CanAccessTable(t) then return nil end
-  local ok, value = pcall(function() return t[key] end)
-  if ok and CanReadValue(value) then return value end
-  return nil
-end
+local function TableField(t, key) return addon:SafeTableField(t, key) end
 
 local function FirstTableField(t, keys)
   for i = 1, #keys do
@@ -719,12 +668,6 @@ local function ScreenLeft(obj)
   return value * SafeGetEffectiveScale(obj)
 end
 
-local function ScreenRight(obj)
-  local value = SafeGetRight(obj)
-  if not value then return nil end
-  return value * SafeGetEffectiveScale(obj)
-end
-
 local function SafeSetDrawLayer(region, layer, sublevel)
   local method = ObjectMethod(region, "SetDrawLayer")
   if method then pcall(method, region, layer, sublevel or 0) end
@@ -735,24 +678,6 @@ local function SafeShow(region)
   if method then pcall(method, region) end
 end
 
-local function SafeGetObjectType(obj)
-  local method = ObjectMethod(obj, "GetObjectType")
-  if method then
-    local ok, kind = pcall(method, obj)
-    if ok then return SafeText(kind) end
-  end
-  return nil
-end
-
-local function SafeGetName(obj)
-  local method = ObjectMethod(obj, "GetName")
-  if method then
-    local ok, name = pcall(method, obj)
-    if ok then return SafeText(name) end
-  end
-  return nil
-end
-
 local function IsRegionShown(obj)
   local method = ObjectMethod(obj, "IsShown")
   if method then
@@ -760,68 +685,6 @@ local function IsRegionShown(obj)
     if ok then return SafeBool(shown) end
   end
   return true
-end
-
-local function GetRegionTextureHint(obj)
-  if not obj then return nil end
-  local parts = {}
-  if type(obj.GetAtlas) == "function" then
-    local ok, atlas = pcall(obj.GetAtlas, obj)
-    atlas = ok and SafeText(atlas) or nil
-    if atlas then parts[#parts + 1] = atlas end
-  end
-  if type(obj.GetTexture) == "function" then
-    local ok, texture = pcall(obj.GetTexture, obj)
-    texture = ok and SafeText(texture) or nil
-    if texture then parts[#parts + 1] = texture end
-  end
-  local name = SafeGetName(obj)
-  if name then parts[#parts + 1] = name end
-  return #parts > 0 and table_concat(parts, " "):lower() or nil
-end
-
-local function GuessRolePriorityFromText(text)
-  text = SafeText(text)
-  if not text then return nil end
-  text = text:lower()
-  if text:find("tank", 1, true) then return 1 end
-  if text:find("heal", 1, true) or text:find("healer", 1, true) then return 2 end
-  if text:find("damage", 1, true) or text:find("damager", 1, true) or text:find("dps", 1, true) then return 3 end
-  return nil
-end
-
-local function IsLikelyRoleRegion(obj)
-  if not CanPositionObject(obj) or IsFontString(obj) or not IsRegionShown(obj) then return false end
-  local width = SafeGetWidthValue(obj)
-  local height = SafeGetHeightValue(obj)
-  if width and (width < 8 or width > 32) then return false end
-  if height and (height < 8 or height > 32) then return false end
-
-  local kind = SafeGetObjectType(obj)
-  local hint = GetRegionTextureHint(obj)
-  if hint then
-    if hint:find("role", 1, true) or hint:find("tank", 1, true) or hint:find("heal", 1, true) or hint:find("dps", 1, true) or hint:find("damager", 1, true) or hint:find("lfgrole", 1, true) or hint:find("ui%-lfg%-icon%-roles") then
-      return true
-    end
-  end
-  if kind == "Texture" then return true end
-  if type(obj.GetNormalTexture) == "function" or type(obj.GetTexture) == "function" then return true end
-  return false
-end
-
-local function AddRoleIconCandidate(list, seen, obj, priority, source)
-  if not IsLikelyRoleRegion(obj) or seen[obj] then return end
-  local width = SafeGetWidthValue(obj)
-  local height = SafeGetHeightValue(obj)
-  if width and (width < 8 or width > 32) then return end
-  if height and (height < 8 or height > 32) then return end
-  seen[obj] = true
-  list[#list + 1] = {
-    region = obj,
-    priority = priority or GuessRolePriorityFromText(source) or GuessRolePriorityFromText(GetRegionTextureHint(obj)) or 50,
-    source = source,
-    left = SafeGetLeft(obj) or 0,
-  }
 end
 
 local function DetectRoleIconsForApplicantRow(frame)
@@ -867,11 +730,6 @@ local function DetectRoleIconsForApplicantRow(frame)
   if #icons == 0 then return nil, GG_LAYOUT_REASONS.MISSING_ROW_ROLE_ICONS end
   if #icons > GG_ROLE_ICON_MAX_COUNT then return nil, GG_LAYOUT_REASONS.UNRECOGNIZED_ROLE_ICONS end
   return icons, nil
-end
-
-local function FindRoleRegion(frame)
-  local icons = DetectRoleIconsForApplicantRow(frame)
-  return type(icons) == "table" and icons[1] or nil
 end
 
 -- Resolve the stock data font strings by parent key only.  The previous
@@ -1475,15 +1333,6 @@ local function ColumnOffsets(row, column)
   return (column.left - rowScreenLeft) / scale, (column.right - rowScreenLeft) / scale
 end
 
-local function PositionRegionUnderColumn(region, row, column)
-  if not (region and row and column) then return false end
-  local left, right = ColumnOffsets(row, column)
-  if not left then return false end
-  SaveObjectLayout(region)
-  SafeClearAllPoints(region)
-  return SafeSetPoint(region, "CENTER", row, "LEFT", (left + right) / 2, 0)
-end
-
 local function PositionFontStringUnderColumn(fs, row, column, padding)
   if not (IsFontString(fs) and row and column) then return false end
   local left, right = ColumnOffsets(row, column)
@@ -1736,13 +1585,14 @@ end
 local function TooltipOwnerIs(frame)
   if not frame or not GameTooltip or type(GameTooltip.GetOwner) ~= "function" then return false end
   local ok, owner = pcall(GameTooltip.GetOwner, GameTooltip)
-  return ok and owner == frame
+  return ok and addon:SafeCanRead(owner) and owner == frame
 end
 
 local function TooltipHasGroupGuardSection()
   if not GameTooltip or type(GameTooltip.NumLines) ~= "function" then return false end
   local ok, count = pcall(GameTooltip.NumLines, GameTooltip)
-  if not ok or type(count) ~= "number" then return false end
+  count = ok and SafeNumber(count, nil) or nil
+  if not count then return false end
   for i = 1, count do
     local fs = _G and _G["GameTooltipTextLeft" .. i]
     if IsFontString(fs) then
@@ -1829,7 +1679,6 @@ function addon:LFG_BuildApplicantSummary(applicantID)
     minLevel = minLevel,
     maxLevel = maxLevel,
     members = members,
-    comment = SafeText(info.comment),
     status = SafeText(info.applicationStatus or info.status),
     pendingStatus = SafeText(info.pendingApplicationStatus),
     displayOrderID = SafeNumber(info.displayOrderID, nil),
@@ -1880,17 +1729,7 @@ local function GetActiveRaidContext()
       context.difficulty = context.difficulty or mapped.difficulty
     end
   end
-  -- 12.1: a censored listing hands back placeholder text for name/comment, so
-  -- deriving difficulty or a zone key from it would be guesswork. activityID
-  -- above is never censored and stays the reliable source.
-  local entryCensored = addon.LFG_IsActiveEntryCensored and addon:LFG_IsActiveEntryCensored(entry) or false
-  local title = (not entryCensored) and entry
-    and (SafeText(entry.name) or SafeText(entry.questName) or SafeText(entry.comment))
-    or nil
-  if title then
-    context.difficulty = context.difficulty or DetectDifficultyFromText(title)
-    context.nameKey = context.nameKey or NormalizeNameKey(title)
-  end
+  -- The listing title is an opaque token; only activity data is usable here.
   return context
 end
 
@@ -2120,7 +1959,7 @@ local function RenderApplicantSummaryTooltip(self, row, appID)
   local shown = true
   if type(GameTooltip.IsShown) == "function" then
     local okShown, isShown = pcall(GameTooltip.IsShown, GameTooltip)
-    shown = okShown and isShown or false
+    shown = okShown and SafeBool(isShown)
   end
   if not shown or TooltipHasGroupGuardSection() then return end
 
@@ -2339,8 +2178,8 @@ function addon:LFG_InitApplicantEnhancements()
   local viewer = LFGListFrame and LFGListFrame.ApplicationViewer
   local sb = viewer and viewer.ScrollBox
   if sb and addon.SafeObserveScrollBox then
-    local function onFramesChanged(frames)
-      for _, frame in ipairs(frames or {}) do HookApplicantMemberFrame(frame) end
+    local function onFramesChanged(scrollBox)
+      for _, frame in ipairs(addon:SafeEnumerateScrollBoxFrames(scrollBox)) do HookApplicantMemberFrame(frame) end
       schedule()
     end
     addon:SafeObserveScrollBox(sb, "applicant_minimal_hooks", onFramesChanged, cleanupThenSchedule)
