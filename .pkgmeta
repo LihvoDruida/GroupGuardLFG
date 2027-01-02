@@ -23,6 +23,7 @@ ignore:
   - cliff.toml
   - CHANGELOG.md
   - README.md
+  - README.en.md
   - README_CURSEFORGE.md
   - .editorconfig
   - .DS_Store
